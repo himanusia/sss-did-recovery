@@ -13,13 +13,16 @@ not production performance.
 | API | `pytest` + PostgreSQL (`services/api/tests`) | HTTP contract, challenge rules, recovery wiring, guardian mailbox rules |
 | Client crypto | `npm run bench -w @sss/crypto` | split/combine/commitment cost per configuration |
 | End-to-end | `scripts/stack.sh demo` | the whole story against the real QBFT network and the real API |
-| UI | browser run against the Docker stack | round-trip time, no console errors, screens |
+| Measurements | `services/api/scripts/measure.py` | latency of login and every recovery step, gas from receipts |
+| UI | `scripts/stack.sh ui` (Playwright, `apps/web/e2e`) | the full story in a browser, incl. an attacker's request; no page errors; screenshots |
 
 ```bash
-scripts/stack.sh boot     # 4 Besu validators + PostgreSQL + registry + API + console
-scripts/stack.sh test     # 11 crypto, 12 contract, 34 API
+scripts/stack.sh boot     # 4 Besu validators + PostgreSQL + registry + guardian tokens + API + console
+scripts/stack.sh test     # 13 crypto, 18 contract, 52 API
 scripts/stack.sh demo     # 10 steps, exits non-zero on any failed assertion
+scripts/stack.sh ui       # browser run, exits non-zero on any failed assertion
 npm run bench -w @sss/crypto
+(cd services/api && uv run python scripts/measure.py)
 ```
 
 ## 2. Experiment E1 — recovery success
@@ -164,25 +167,25 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 | FR-10 | Logout per app | done | `POST /api/auth/logout` + UI |
 | FR-11 | Recovery secret separate from auth key | done | independent scalars |
 | FR-12 | Split secret with k-of-n SSS | done | `splitSecret`, pytest |
-| FR-13 | Distribute shares securely | done | sealed envelopes per guardian, shuffled assignment, `POST /api/shares/deposit` |
+| FR-13 | Distribute shares securely | done | sealed envelopes per guardian, CSPRNG-shuffled assignment, `POST /api/shares/deposit` signed by the auth key |
 | FR-14 | Recovery request with a new public key | done | `initiateRecovery` |
-| FR-15 | Reconstruct locally after k valid shares | done | `combineShares` in the browser |
+| FR-15 | Reconstruct locally after k valid shares | done | shares released after k guardian approvals of the device's ticket; `verifyShare` + `combineShares` in the browser |
 | FR-16 | Verify possession of the recovery secret | done | signature by the reconstructed key |
 | FR-17 | Rotate the public key in the DID document | done | `executeRecovery` |
-| FR-18 | Revoke the old authentication key | done | `authKey` overwritten, e2e 401 |
-| FR-19 | Propagate the change to all apps | done | every login re-resolves the document |
+| FR-18 | Revoke the old authentication key | done | `authKey` overwritten, e2e 401; sessions it opened are revoked too |
+| FR-19 | Propagate the change to all apps | done | every login and every session check re-resolves the document |
 | FR-20 | Record request/cancel/result on chain | done | events + `/api/audit` |
 
 ## 6. Non-functional requirements
 
 | ID | Requirement | Status | Notes / evidence |
 | --- | --- | --- | --- |
-| NFR-01 | No plaintext secrets on server or chain | done | server stores signatures, ciphertext and commitments; DB dump reviewed |
+| NFR-01 | No plaintext secrets on server or chain | done | server stores ciphertext, commitments and guardian keys sealed under tokens it never stores; pytest checks the dump |
 | NFR-02 | Keygen, split, reconstruct on device | done | `apps/web/src/identity.ts`, `sealing.ts`; pytest asserts no share on the server |
 | NFR-03 | Random, one-shot, expiring challenge | done | 32-byte nonce, 120 s TTL, delete-on-use in PostgreSQL |
 | NFR-04 | Challenge bound to domain/app | done | EIP-712 domain + `app` field, e2e 401 |
 | NFR-05 | Encrypted communication | partial | nginx can terminate TLS but the demo runs HTTP on localhost |
-| NFR-06 | Smart-contract security mitigations | partial | no external calls/delegatecall, custom errors, malleability check, checked math; unaudited |
+| NFR-06 | Smart-contract security mitigations | partial | no external calls/delegatecall, custom errors, malleability check, checked math, request expiry against griefing; reviewed in this repo's audit, no third-party audit |
 | NFR-07 | No recovery below k shares | done | contract cannot see shares; API releases only after k guardian approvals; client and tests cover k−1 |
 | NFR-08 | Authentication ≤ 3 s excl. chain | done | median 48 ms, p95 64 ms locally |
 | NFR-09 | DID resolution responsive | done | single `eth_call`, sub-100 ms locally |
@@ -192,7 +195,7 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 | NFR-13 | Identity consistency across apps | done | both apps read the same document |
 | NFR-14 | Clear error handling | done | typed `{error, code}` + UI messages |
 | NFR-15 | Retry without duplicate recovery | partial | `relay_locks` + contract guards prevent duplicates; no automatic retry queue |
-| NFR-16 | No double execution | done | `executed` flag + latest request id |
+| NFR-16 | No double execution | done | `executed` flag + latest request id + expiry window |
 | NFR-17 | No personal data on chain | done | no name/email/device/IP |
 | NFR-18 | Only commitments of shares on chain | done | Merkle root only |
 | NFR-19 | Auditable lifecycle | done | 6 event types (incl. deactivation), ordered by block/log index, scanned in node-sized windows |
@@ -220,6 +223,6 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 1. `scripts/stack.sh boot` — capture the four validators, chain id and deployed registry.
 2. `scripts/stack.sh test` — capture 13 + 18 + 52 passing tests.
 3. `scripts/stack.sh demo` — capture the 10-step transcript.
-4. `npm run bench -w @sss/crypto` — capture the timing table.
-5. Open `http://127.0.0.1:8080`, create an identity, log in to both apps, simulate a lost
-   device, run the recovery — screenshots are in `docs/screenshots`.
+4. `scripts/stack.sh ui` — the browser run, including an attacker's request.
+5. `npm run bench -w @sss/crypto` and `scripts/measure.py` — the timing tables.
+6. Live walkthrough: [`docs/demo-script.md`](demo-script.md).
