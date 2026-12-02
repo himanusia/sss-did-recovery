@@ -32,10 +32,15 @@ commitments and an audit trail — never a share or a secret.
 - **Randomised share distribution** — `k`-of-`n` split over the secp256k1 scalar field, one
   envelope per guardian, each sealed with X25519 + HKDF-SHA256 + ChaCha20-Poly1305. The
   device shuffles the assignment, sends only ciphertext, and keeps no share afterwards.
-- **Recovery** — permissionless request + timelock, the network picks `k` guardians at
-  random and rewraps their shares to an ephemeral key of the recovering device, which
-  verifies every Merkle proof, reconstructs the secret locally, proves possession by
-  signing, and rotates the key on-chain. The old key stops working immediately.
+- **Recovery** — permissionless request + timelock + expiry window. The recovering device
+  opens a *share ticket* bound to its ephemeral transport key and reads its verification
+  code to the guardians out of band; once `k` guardians approve it in the guardian console,
+  the network picks `k` of them at random and rewraps their shares to that key. The device
+  verifies every share against the on-chain root, reconstructs the secret locally, proves
+  possession by signing, and rotates the key on-chain. The old key stops working
+  immediately, including sessions it already opened.
+- **Key hygiene** — voluntary auth-key rotation (signed by the current auth key) and
+  permanent deactivation (signed by the recovery key, so a stolen device cannot burn the DID).
 - **Audit** — every registration, request, cancellation, execution and rotation is read
   back from contract events.
 
@@ -78,7 +83,7 @@ scripts/stack.sh demo        # 10-step end-to-end story against the running API
 | `dev` | start network + database only, then run API/web from source |
 | `deploy` | (re)deploy the registry on the running network and write `.env` |
 | `demo` | run `services/api/scripts/e2e_demo.py` against `API_URL` (default `:8788`) |
-| `test` | 11 crypto tests, 12 contract tests, 34 API tests |
+| `test` | 13 crypto tests, 18 contract tests, 50 API tests |
 | `down` / `reset` | stop containers / stop and wipe volumes and generated keys |
 | `generate` | regenerate validator keys + genesis (rotates the network identity) |
 
@@ -134,9 +139,15 @@ The API suite needs the database: `docker compose up -d postgres` (part of `stac
 | `POST` | `/api/identity/prepare` | digest the device must sign to register |
 | `POST` | `/api/identity/register` | relay a signed registration |
 | `GET` | `/api/did/:did` | resolve document + pending recovery |
-| `POST` | `/api/shares/deposit` | store one sealed envelope per guardian |
+| `POST` | `/api/shares/deposit` | store one sealed envelope per guardian (signed by the current auth key) |
 | `GET` | `/api/shares/:did` | how many sealed envelopes are stored for a DID |
-| `POST` | `/api/recovery/shares` | k random guardians rewrap their share to the device key |
+| `POST` | `/api/recovery/tickets` | bind a transport key to the open request; returns the verification code |
+| `GET` | `/api/recovery/tickets/:id` | approvals so far, ready or not |
+| `POST` | `/api/recovery/tickets/:id/shares` | after k approvals: k random approving guardians rewrap to the ticket key |
+| `GET` | `/api/guardian/tickets` | guardian console: open tickets (`X-Guardian-Token`) |
+| `POST` | `/api/guardian/tickets/:id/approve` | guardian console: approve as one share holder |
+| `POST` | `/api/identity/rotate/prepare`, `/api/identity/rotate` | voluntary auth-key rotation |
+| `POST` | `/api/identity/deactivate/prepare`, `/api/identity/deactivate` | revoke the DID (recovery key) |
 | `POST` | `/api/auth/challenge` | issue a one-shot EIP-712 challenge |
 | `POST` | `/api/auth/verify` | verify signature, issue session |
 | `GET` | `/api/auth/session` | check a session against the current key |
@@ -144,7 +155,7 @@ The API suite needs the database: `docker compose up -d postgres` (part of `stac
 | `POST` | `/api/recovery/initiate` | open a recovery request |
 | `POST` | `/api/recovery/prepare` | digest for the rotation signature |
 | `POST` | `/api/recovery/execute` | relay the rotation |
-| `POST` | `/api/recovery/cancel/prepare` | digest for cancellation |
+| `POST` | `/api/recovery/cancel/prepare` | digest for cancellation (auth key or recovery key may sign) |
 | `POST` | `/api/recovery/cancel` | relay the cancellation |
 | `GET` | `/api/audit/:did` | decoded on-chain events |
 
@@ -162,15 +173,15 @@ On chain (`DIDRegistry.sol`):
 | `threshold`, `shareCount` | 2 B | committed share policy |
 | `version`, timestamps, active | ~13 B | rotation and lifecycle |
 
-Off chain (PostgreSQL, `services/api/migrations/0001_init.sql`):
+Off chain (PostgreSQL, `services/api/migrations/`):
 
 | Table | Purpose |
 | --- | --- |
-| `guardians` | demo guardian services: label, X25519 keypair |
+| `guardians` | demo guardian services: label, X25519 public key, private key sealed with `GUARDIAN_MASTER_KEY` |
 | `guardian_envelopes` | sealed share ciphertext per (DID, guardian) — opaque to the server |
 | `challenges` | single-use EIP-712 challenges with expiry |
 | `sessions` | bearer sessions, so a second API instance agrees |
-| `share_requests` | audit of which guardians served a recovery request |
+| `share_tickets`, `share_ticket_approvals` | transport key + code per recovery ticket, guardian approvals, who released |
 | `relay_locks` | one relayer transaction per DID across API instances |
 
 ## Measured (local machine, Besu QBFT + PostgreSQL)

@@ -56,12 +56,18 @@ a generic 256-bit prime. That is fine; all shares are still uniform in the same 
 could never recover. If it required nothing at execution either, anyone could steal a DID.
 
 **Decision.** `initiateRecovery` is open to anyone. Execution needs the recovery key signature
-and can only happen after `executeAfter = requestedAt + delay`. The current auth key can cancel
-during the window, with an off-chain signature so it stays gasless.
+and can only happen between `executeAfter = requestedAt + delay` and
+`expiresAt = executeAfter + recoveryWindow`. The current auth key *or the recovery key* can
+cancel an open request, with an off-chain signature so it stays gasless. An expired request no
+longer counts as pending.
 
-**Why.** It separates "asking" from "authorising". Griefing a DID with fake requests is
-possible but harmless: nothing changes, and the owner can cancel or simply let it expire.
-The timelock gives a user who still has the old key a chance to stop a malicious request.
+**Why.** It separates "asking" from "authorising". The timelock gives a user who still has the
+old key a chance to stop a malicious request.
+
+**Correction (audit, 2026-12).** The first version had no expiry and only the auth key could
+cancel, so a junk request was *not* harmless: it blocked a lost-device owner forever, and their
+only way out was to execute the attacker's keys. The expiry window and recovery-key
+cancellation close that; `DIDRegistry.test.ts` → "audit regressions" covers both.
 
 **Cost.** A legitimate recovery is not instant (30–60 s in the demo, 24–72 h in production).
 That is the intended trade-off for a recovery flow.
@@ -155,7 +161,7 @@ ChaCha20-Poly1305, shuffles the assignment, uploads only ciphertext, and drops i
 set. Recovery asks the network for `k` shares; the API samples guardians server-side and each
 guardian rewraps to the device's ephemeral transport key.
 
-**Why.** Three properties fall out: the server never sees a share (only ciphertext), a guardian
+**Why.** Three properties fall out: the server stores no share (only ciphertext), a guardian
 cannot tell which share index it holds without opening its box, and the recovering device
 cannot target a specific holder. It is also the only way to make FR-13 ("distribute shares
 securely") true rather than "implemented with a manual file handoff".
@@ -164,3 +170,27 @@ securely") true rather than "implemented with a manual file handoff".
 transport layer is documented as the main external-validity gap. The protocol itself is real:
 boxes are opened with per-guardian keys, and the e2e test asserts the API's ciphertext does not
 contain a plaintext share token.
+
+## ADR-12 — Guardian approval tickets and sealed guardian keys
+
+**Context.** ADR-11 had the API release `k` rewrapped shares to *any* caller that named a DID
+and a transport key, and the guardian private keys sat in plaintext next to the envelopes. So
+anyone could reconstruct any recovery secret, open a request, wait out the timelock and take
+the identity; a database dump did the same. The documentation claimed the opposite.
+
+**Decision.**
+- Shares leave a mailbox only through a ticket: the device binds a fresh transport key to the
+  open on-chain request, both sides derive a 40-bit code from (DID, request, key), the owner
+  reads the code to the guardians out of band, and at least `k` share holders approve it in the
+  token-gated guardian console. The API then samples `k` approving guardians at random.
+- Guardian private keys are sealed at rest with `GUARDIAN_MASTER_KEY` (ChaCha20-Poly1305, the
+  guardian id as AAD); rows written by the old build are sealed and erased at boot.
+- Deposits must be signed by the DID's current auth key.
+
+**Why.** In threshold recovery the guardians *are* the authorisation step; a guardian that
+hands its share to whoever asks provides none. A 40-bit code makes grinding a transport key
+that collides with the owner's code impractical, and computing it on the device stops the
+server from showing a code for a different key.
+
+**Cost.** One operator approves for all demo guardians, and the running API process holds
+their keys. Both are stated as residual risks; production separates the guardians.

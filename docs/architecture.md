@@ -117,12 +117,13 @@ sees the same sessions, which matters because the deployment is a container behi
 ## 6. Recovery state machine
 
 ```
-        initiateRecovery (permissionless)
+        initiateRecovery (permissionless)   expires at executeAfter + recoveryWindow
                  │
                  ▼
    ┌─────── PENDING (executeAfter = now + delay) ───────┐
    │                                                    │
-   │ cancelRecovery(sig by authKey)      executeRecovery(sig by recoveryKey)
+   │ cancelRecovery(sig by authKey       executeRecovery(sig by recoveryKey,
+   │   or by recoveryKey)                  executeAfter ≤ now ≤ expiresAt)
    ▼                                                    ▼
 CANCELLED                                          EXECUTED
                         (authKey := new, recoveryKey := new,
@@ -134,13 +135,17 @@ Why two phases:
 - **Permissionless request** is required because the owner may have lost every key. Requiring
   the auth key to open a request would make the worst case unrecoverable.
 - **Timelock** gives a user who still has the auth key a window to cancel an attacker's
-  request. The prototype uses 30–60 s locally; a deployment would use 24–72 h.
+  request. The prototype uses 20–60 s locally; a deployment would use 24–72 h.
+- **Expiry** (`recoveryWindow` after the timelock) means a request nobody executes stops
+  blocking the DID. Without it, a junk request opened by anyone locked a lost-device owner
+  out for good, because only the auth key could cancel. The recovery key may also cancel
+  any open request at once.
 - **Signature-gated execution** is the actual authorisation. Opening a request changes
   nothing.
 
 Replay and duplication:
 
-- one pending request per DID (`RecoveryPending`),
+- one *open* (not executed, not cancelled, not expired) request per DID (`RecoveryPending`),
 - execution requires `requestId == latest request`,
 - `executed` flag blocks a second execution (`NoPendingRecovery`),
 - the request commits to the *new* `shareRoot`, so the next recovery starts from a fresh
@@ -165,14 +170,28 @@ should be able to say who holds which share.
 2. It fetches the guardians' X25519 public keys, shuffles the assignment locally, and seals
    each envelope with an ephemeral key (X25519 + HKDF-SHA256 + ChaCha20-Poly1305). Only
    ciphertext reaches `POST /api/shares/deposit`; the device then drops its plaintext set.
-3. During recovery the device generates an ephemeral transport keypair and asks the network
-   for `k` shares. The API picks **k guardians at random**, each guardian unseals its own box
-   and reseals the payload to the device's transport key.
-4. The device opens the boxes, verifies the proofs, reconstructs, signs the rotation.
+3. During recovery the device generates an ephemeral transport keypair and opens a **share
+   ticket** that binds it to the open on-chain request. Both sides derive a 40-bit
+   verification code (`XXXX-XXXX`) from DID, request id and transport key; the device
+   computes it locally and refuses a server code that differs.
+4. The owner reads the code to the guardians out of band. Each guardian approves the ticket
+   only if the code matches (guardian console, `X-Guardian-Token`). A guardian that holds no
+   share for the DID cannot approve.
+5. With `k` approvals, the API picks **k approving guardians at random**; each unseals its
+   own box and reseals the payload to the ticket's transport key. A ticket dies with its
+   request (cancelled, executed or expired → 410).
+6. The device opens the boxes, verifies each share against the root (the leaf is recomputed
+   from the share, not taken from the envelope), reconstructs, signs the rotation.
 
-Consequences: a database dump yields ciphertext; a guardian learns nothing about its own
-share without opening it; the device cannot target a specific guardian; and the API cannot
-read any share because it never holds a key that opens a box.
+Consequences: nobody can pull shares for someone else's DID by calling the API; a database
+dump yields ciphertext, and the guardian private keys in it are sealed with
+`GUARDIAN_MASTER_KEY`, so the dump alone opens nothing; a guardian learns nothing about its
+own share without opening it; the device cannot target a specific guardian. Because the
+demo guardians run inside the API process, a compromised *running* API can open boxes —
+see the residual risks.
+
+Deposits are signed (EIP-191 text) by the DID's current auth key over chain, registry, DID,
+root and a hash of the envelopes, so nobody else can replace a DID's mailboxes with junk.
 
 The chosen construction is a **commitment**, not encryption: it proves a share belongs to the
 committed set without revealing it. Security relies on the 256-bit preimage resistance of
@@ -187,13 +206,16 @@ keccak; a share is a uniformly random field element, so guessing is infeasible.
 | Compromise a guardian | holds 1 share | below threshold; cannot reconstruct |
 | Compromise `k-1` guardians | nothing about the secret | information-theoretic secrecy of SSS |
 | Replay a login signature | none | nonce is single-use and expires; app bound in the message |
-| Open a malicious recovery request | none until signed | timelock + auth-key cancellation; execution needs recovery key |
+| Open a malicious recovery request | none until signed; cannot block for good | execution needs recovery key; request expires; auth or recovery key cancels |
+| Pull shares for someone else's DID | refused | release needs k guardian approvals of a ticket bound to the requester's transport key |
+| Overwrite a DID's share mailboxes | refused | deposit must be signed by the current auth key |
+| Keep using a stolen session after recovery | refused | sessions are checked against the current on-chain auth key |
 | Replay a rotation signature | none | request id, chain id, registry address, executed flag |
 | Read the chain | no secrets | only public keys, root, metadata |
 | Front-run registration | griefing only | a DID is self-signed; an impostor cannot register a key they do not hold |
 
-| Read the database | ciphertext, sessions, challenges | sealed boxes; sessions are bearer tokens with a TTL |
-| Ask for a specific guardian's share | refused | the API samples guardians server-side |
+| Read the database | ciphertext, sessions, challenges | sealed boxes; guardian keys sealed at rest; sessions are bearer tokens with a TTL |
+| Ask for a specific guardian's share | refused | the API samples among approving guardians server-side |
 | Replay a sealed envelope to another device | fails | AAD binds both public keys; transport key is per recovery |
 | Submit two relays for one DID | duplicate recovery | `relay_locks` row plus contract guards |
 
@@ -208,6 +230,13 @@ Residual risks (documented, not solved here):
 - The demo keeps the pending share set as ciphertext in localStorage so a page reload does
   not lose the request; the plaintext secret is reconstructed only in memory and never
   persisted. A production client would keep the pending set in device secure storage.
+- Guardians are services co-located with the API and one operator approves for all of them
+  with one console token. A compromised running API process holds the guardian keys and could
+  open every box; production runs each guardian as its own service with its own key and its
+  own approval channel.
+- The relayer key defaults to the well-known Hardhat account #0 because the genesis funds it.
+  The RPC is bound to loopback, so only the API can use it; a public deployment must
+  regenerate the genesis with a private relayer key.
 - Guardians are services co-located with the API: the custody model is real, the social and
   transport layer is not.
 

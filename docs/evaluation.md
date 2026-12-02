@@ -109,7 +109,13 @@ identity, plus events.
 | Challenge is app-bound | sign with `app=market`, present to `klinik` | 401 |
 | Threshold is enforced | ask for fewer than k shares | 400 `below_threshold` |
 | Share tampering is detected | mutate one share | Merkle root changes, proof fails |
-| Server cannot read a share | database dump review | rows start with `SD1`, the ciphertext only |
+| Server cannot read a share from a dump | database dump review | rows start with `SD1`; guardian keys sealed at rest (`test_guardian_keys_are_sealed_at_rest`) |
+| Nobody pulls shares without approval | open ticket, no approvals | 403 `awaiting_approval`; old open endpoint gone |
+| Guardian console needs its token | no / wrong `X-Guardian-Token` | 401 `guardian_auth` |
+| Deposit needs the auth key | unsigned, stranger-signed, reordered envelopes | 400 / 401 `bad_signature` |
+| Junk request cannot block for good | request expires; recovery key cancels | `DIDRegistry.test.ts` audit regressions |
+| Sessions die on key rotation | rotate, reuse old session | 401 `session_revoked` (pytest + e2e step 09) |
+| Forged share with a genuine proof | `verifyShare` | rejected (crypto audit regressions) |
 | A share is bound to one device | open with a different transport key | decryption fails |
 | Sealed boxes are not deterministic | seal same plaintext twice | different ciphertexts |
 | Envelope count is enforced | deposit 2 envelopes for a 5-share set | 400 `envelope_count` |
@@ -156,7 +162,7 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 | NFR-04 | Challenge bound to domain/app | done | EIP-712 domain + `app` field, e2e 401 |
 | NFR-05 | Encrypted communication | partial | nginx can terminate TLS but the demo runs HTTP on localhost |
 | NFR-06 | Smart-contract security mitigations | partial | no external calls/delegatecall, custom errors, malleability check, checked math; unaudited |
-| NFR-07 | No recovery below k shares | done | contract cannot see shares; API refuses count < k; client and tests cover k−1 |
+| NFR-07 | No recovery below k shares | done | contract cannot see shares; API releases only after k guardian approvals; client and tests cover k−1 |
 | NFR-08 | Authentication ≤ 3 s excl. chain | done | ~30 ms locally |
 | NFR-09 | DID resolution responsive | done | single `eth_call`, sub-100 ms locally |
 | NFR-10 | SSS efficient on device | done | 0.002–0.424 ms per operation |
@@ -168,8 +174,8 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 | NFR-16 | No double execution | done | `executed` flag + latest request id |
 | NFR-17 | No personal data on chain | done | no name/email/device/IP |
 | NFR-18 | Only commitments of shares on chain | done | Merkle root only |
-| NFR-19 | Auditable lifecycle | done | 5 event types, ordered by block/log index |
-| NFR-20 | Clear auth/recovery status without leaking secrets | partial | counts and states only; the demo keeps ciphertexts in localStorage so a reload does not lose the pending set |
+| NFR-19 | Auditable lifecycle | done | 6 event types (incl. deactivation), ordered by block/log index, scanned in node-sized windows |
+| NFR-20 | Clear auth/recovery status without leaking secrets | partial | counts and states only; the demo keeps ciphertexts and the ticket's transport key in localStorage so a reload does not lose the pending set |
 
 ## 7. Threats to validity
 
@@ -177,9 +183,11 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
   finality and 2 s blocks; it says nothing about public-network gas markets or reorgs.
   Login latency excludes chain interaction by design; recovery latency is dominated by the
   timelock, not the EVM.
-- **Simulated guardians.** Guardians are services co-located with the API. The envelopes are
-  real (the server cannot open them), but the social layer — who the guardians are, how a
-  user reaches them — is not modelled. This is the main external-validity gap.
+- **Simulated guardians.** Guardians are services co-located with the API, and one operator
+  approves tickets for all of them. The envelopes and the approval gate are real (a database
+  dump opens nothing, and no share leaves without k approvals), but the running API process
+  holds the guardian keys, and the social layer — who the guardians are, how the owner reaches
+  them to read the code — is only simulated. This is the main external-validity gap.
 - **Single machine.** Benchmarks do not cover low-end phones, browser crypto variance, or
   network jitter between the device and the API.
 - **No independent audit.** Security claims are limited to the tested properties; the
@@ -190,7 +198,7 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 ## 8. What to run when demonstrating
 
 1. `scripts/stack.sh boot` — capture the four validators, chain id and deployed registry.
-2. `scripts/stack.sh test` — capture 11 + 12 + 34 passing tests.
+2. `scripts/stack.sh test` — capture 13 + 18 + 50 passing tests.
 3. `scripts/stack.sh demo` — capture the 10-step transcript.
 4. `npm run bench -w @sss/crypto` — capture the timing table.
 5. Open `http://127.0.0.1:8080`, create an identity, log in to both apps, simulate a lost
