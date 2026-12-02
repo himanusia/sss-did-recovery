@@ -8,6 +8,8 @@
 #   scripts/stack.sh test     # contract, crypto and API suites
 #   scripts/stack.sh down     # stop containers, keep volumes
 #   scripts/stack.sh reset    # stop containers, delete volumes and generated keys
+#   scripts/stack.sh generate # new validator keys, relayer key and genesis (after reset)
+#   scripts/stack.sh provision # mint tokens for guardians that have none (→ .guardian-tokens)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,15 +28,42 @@ set_env() {
   touch "$file"
   { grep -v "^$key=" "$file" || true; printf '%s=%s\n' "$key" "$value"; } >"$file.tmp"
   mv "$file.tmp" "$file"
+  chmod 600 "$file"
 }
 
-# Guardian secrets live only in .env (gitignored): the master key seals the
-# guardian private keys at rest, the console token gates ticket approvals.
+# Machine-local secrets, all gitignored: .env holds the guardian master key
+# (a pepper), the relayer key and the bootnode list; .guardian-tokens holds one
+# token per guardian and is never handed to the API.
 ensure_secrets() {
   touch "$ROOT/.env"
+  chmod 600 "$ROOT/.env"
   grep -q '^GUARDIAN_MASTER_KEY=' "$ROOT/.env" || set_env GUARDIAN_MASTER_KEY "$(openssl rand -hex 32)"
-  grep -q '^GUARDIAN_CONSOLE_TOKEN=' "$ROOT/.env" || set_env GUARDIAN_CONSOLE_TOKEN "$(openssl rand -hex 16)"
+  if [ ! -f "$ROOT/infra/besu/networkFiles/genesis.json" ]; then
+    echo "no local QBFT network yet: generating validator keys, relayer key and genesis"
+    bash "$ROOT/scripts/besu-network.sh"
+  elif [ ! -d "$ROOT/infra/besu/networkFiles/nodes" ] || ! grep -q '^BESU_BOOTNODES=' "$ROOT/.env"; then
+    echo "infra/besu/networkFiles uses the old committed layout; run scripts/stack.sh reset, then boot" >&2
+    exit 1
+  fi
   set -a; . "$ROOT/.env"; set +a
+}
+
+# Mint tokens for guardians that have none and merge them into .guardian-tokens.
+provision() {
+  local out file="$ROOT/.guardian-tokens"
+  compose build api >/dev/null
+  out="$(compose run --rm --no-deps -T api python -m app.provision)"
+  touch "$file"
+  chmod 600 "$file"
+  node -e '
+    const fs = require("node:fs");
+    const [file, minted] = process.argv.slice(1);
+    const current = fs.readFileSync(file, "utf8").trim();
+    const merged = { ...(current ? JSON.parse(current) : {}), ...JSON.parse(minted) };
+    fs.writeFileSync(file, JSON.stringify(merged, null, 2) + "\n");
+    const added = Object.keys(JSON.parse(minted));
+    console.log(added.length ? "guardian tokens minted: " + added.join(", ") + " (in .guardian-tokens)" : "guardians already provisioned");
+  ' "$file" "$out"
 }
 
 rpc_up() {
@@ -87,9 +116,10 @@ case "${1:-boot}" in
     chain_only
     deploy
     set -a; . "$ROOT/.env"; set +a
+    provision
     compose up -d --build api web >/dev/null
     wait_api
-    echo "console  http://127.0.0.1:8080  (guardian token: GUARDIAN_CONSOLE_TOKEN in .env)"
+    echo "console  http://127.0.0.1:8080  (guardian tokens: .guardian-tokens, one per guardian)"
     echo "api      $API/api/health"
     ;;
   dev)
@@ -97,6 +127,7 @@ case "${1:-boot}" in
     chain_only
     grep -q '^CONTRACT_ADDRESS=' "$ROOT/.env" || deploy
     set -a; . "$ROOT/.env"; set +a
+    echo "provision once: (cd services/api && set -a && . ../../.env && set +a && DATABASE_URL=postgresql://sss:sss@127.0.0.1:5433/sss uv run python -m app.provision)"
     echo "start the API:  (cd services/api && set -a && . ../../.env && set +a && uv run python -m app.main)"
     echo "start the web:  npm run dev:web"
     ;;
@@ -113,18 +144,25 @@ case "${1:-boot}" in
     (cd "$ROOT/services/api" && uv run pytest)
     ;;
   down)
-    compose down
+    BESU_BOOTNODES="${BESU_BOOTNODES:-none}" RELAYER_PRIVATE_KEY="${RELAYER_PRIVATE_KEY:-none}" \
+      GUARDIAN_MASTER_KEY="${GUARDIAN_MASTER_KEY:-none}" compose down
     ;;
   reset)
-    compose down -v
-    rm -rf "$ROOT/infra/besu/networkFiles" "$ROOT/infra/besu/networkFiles-private" "$ROOT/.env"
-    echo "volumes and generated network files removed; run 'scripts/stack.sh generate' next"
+    BESU_BOOTNODES="${BESU_BOOTNODES:-none}" RELAYER_PRIVATE_KEY="${RELAYER_PRIVATE_KEY:-none}" \
+      GUARDIAN_MASTER_KEY="${GUARDIAN_MASTER_KEY:-none}" compose down -v
+    rm -rf "$ROOT/infra/besu/networkFiles" "$ROOT/infra/besu/networkFiles-private" "$ROOT/.env" "$ROOT/.guardian-tokens"
+    echo "volumes, generated network, .env and guardian tokens removed; 'scripts/stack.sh boot' starts fresh"
     ;;
   generate)
     bash "$ROOT/scripts/besu-network.sh"
     ;;
+  provision)
+    ensure_secrets
+    compose up -d --wait postgres >/dev/null
+    provision
+    ;;
   *)
-    echo "usage: $0 {boot|dev|deploy|demo|test|down|reset|generate}" >&2
+    echo "usage: $0 {boot|dev|deploy|demo|test|down|reset|generate|provision}" >&2
     exit 1
     ;;
 esac
