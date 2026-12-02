@@ -19,7 +19,10 @@ import {
   shareRoot,
   splitSecret,
   toEnvelope,
+  verifyShare,
   verifyShareProof,
+  secureShuffle,
+  randomInt,
 } from '../src/index.js';
 
 describe('Shamir secret sharing over secp256k1', () => {
@@ -119,5 +122,32 @@ describe('share envelopes', () => {
     const envelope = toEnvelope(shares[1], proof, shareRoot(shares), 'Guardian B');
     expect(envelopeToShare(envelope)).toEqual(shares[1]);
     expect(verifyShareProof(envelope.proof, envelope.root)).toBe(true);
+  });
+});
+
+describe('audit regressions', () => {
+  it('rejects a forged share that carries a genuine proof', () => {
+    const shares = splitSecret(randomScalar(), 3, 5);
+    const root = shareRoot(shares);
+    const proof = buildShareProof(shares, shares[2].index);
+    expect(verifyShare(shares[2], proof, root)).toBe(true);
+
+    const forged = { index: shares[2].index, value: (shares[2].value + 1n) % FIELD };
+    // the path alone still checks out, which is why verifyShare exists
+    expect(verifyShareProof(proof, root)).toBe(true);
+    expect(verifyShare(forged, proof, root)).toBe(false);
+    expect(verifyShare(shares[3], proof, root)).toBe(false);
+  });
+
+  it('shuffles with the CSPRNG and keeps every element', () => {
+    const items = Array.from({ length: 50 }, (_, i) => i);
+    const shuffled = secureShuffle(items);
+    expect([...shuffled].sort((a, b) => a - b)).toEqual(items);
+    expect(shuffled).not.toEqual(items);
+    for (let i = 0; i < 200; i += 1) {
+      const value = randomInt(7);
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThan(7);
+    }
   });
 });

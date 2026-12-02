@@ -59,6 +59,18 @@ export function buildShareProof(shares: Share[], shareIndex: number): ShareProof
   return { index: shares[position].index, leaf: toHex(levels[0][position]), siblings };
 }
 
+/**
+ * Verifies a gathered share, not just a proof: the leaf is recomputed from the
+ * share itself, so a forged share cannot ride on a genuine proof copied from
+ * another envelope.
+ */
+export function verifyShare(share: Share, proof: ShareProof, root: string): boolean {
+  if (proof.index !== share.index) return false;
+  if (toHex(commitmentOf(share)) !== proof.leaf.replace(/^0x/, '').toLowerCase()) return false;
+  return verifyShareProof(proof, root);
+}
+
+/** Checks a proof path only; prefer verifyShare, which also binds the leaf to the share. */
 export function verifyShareProof(proof: ShareProof, root: string): boolean {
   let cursor = fromHex(proof.leaf);
   for (const sibling of proof.siblings) cursor = hashPair(cursor, fromHex(sibling));
