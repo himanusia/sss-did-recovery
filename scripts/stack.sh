@@ -10,6 +10,8 @@
 #   scripts/stack.sh reset    # stop containers, delete volumes and generated keys
 #   scripts/stack.sh generate # new validator keys, relayer key and genesis (after reset)
 #   scripts/stack.sh provision # mint tokens for guardians that have none (→ .guardian-tokens)
+#   scripts/stack.sh ui       # browser run of the full story against the running stack
+#   scripts/stack.sh screenshots # same run, refreshing docs/screenshots
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -156,13 +158,21 @@ case "${1:-boot}" in
   generate)
     bash "$ROOT/scripts/besu-network.sh"
     ;;
+  ui|screenshots)
+    (cd "$ROOT" && npx -w @sss/web playwright install chromium >/dev/null)
+    if [ "$1" = screenshots ]; then
+      (cd "$ROOT" && SHOTS="$ROOT/docs/screenshots" npm run -s e2e:ui -w @sss/web)
+    else
+      (cd "$ROOT" && npm run -s e2e:ui -w @sss/web)
+    fi
+    ;;
   provision)
     ensure_secrets
     compose up -d --wait postgres >/dev/null
     provision
     ;;
   *)
-    echo "usage: $0 {boot|dev|deploy|demo|test|down|reset|generate|provision}" >&2
+    echo "usage: $0 {boot|dev|deploy|demo|test|down|reset|generate|provision|ui|screenshots}" >&2
     exit 1
     ;;
 esac
