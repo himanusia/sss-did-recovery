@@ -30,34 +30,42 @@ The e2e script runs the device side for real against `chainId 1337` and asserts,
 | --- | --- | --- |
 | register with auth-key signature | accepted, version 1 | pass |
 | 5 sealed envelopes stored, 0 shares on device | random assignment, ciphertext only | pass |
-| login app A and app B with the same DID | two independent sessions | pass (~30 ms each) |
+| login app A and app B with the same DID | two independent sessions | pass (~48 ms each) |
 | signature for app A used at app B | rejected | 401 `bad_signature` |
 | login without the auth key | rejected | 401 |
-| network returns k=3 rewrapped shares | each opens only with the device transport key | pass |
-| Merkle proof per received share | matches on-chain `shareRoot` | 3/3 pass |
+| a stranger's share ticket without guardian approval | no share released | 403 `awaiting_approval` |
+| owner's ticket, 3 guardians approve with their own tokens | 3 shares rewrapped to the device transport key | pass |
+| Merkle check per received share (leaf recomputed from the share) | matches on-chain `shareRoot` | 3/3 pass |
 | 3 of 5 shares reconstruct the secret | address equals on-chain `recoveryKey` | pass |
 | 2 of 5 shares | different secret | pass (threshold holds) |
-| tampered share | Merkle proof fails | pass (unit test) |
+| tampered share / forged share with a genuine proof | rejected | pass (unit tests) |
 | rotate after timelock with recovery signature | version 2, auth key replaced | pass |
 | old auth key after rotation | rejected | 401 |
 | new auth key after rotation | accepted | 200 |
-| new share set deposited after rotation | 5 sealed envelopes under the new root | pass |
+| session opened by the old key | revoked | 401 `session_revoked` |
+| new share set deposited after rotation (signed by the new auth key) | 5 sealed envelopes under the new root | pass |
 | audit trail | registration, request, execution, rotation | 4 events |
 
 `k-1`, tampering and sealing are also covered by deterministic unit tests, so they do not
-depend on one demo run.
+depend on one demo run. A browser run of the same story, including an attacker's request
+cleared with the recovery key, is `scripts/stack.sh ui` (see the README).
 
 ## 3. Experiment E2 — timing
+
+All numbers below come from one local machine (Apple silicon, Docker via OrbStack, four
+Besu validators, PostgreSQL) on 2026-12-02. Reproduce them with
+`npm run bench -w @sss/crypto` and `uv run python scripts/measure.py` (in `services/api`,
+against a running `scripts/stack.sh boot`).
 
 ### Client-side (per operation, 500 iterations)
 
 | Operation | 2-of-3 | 3-of-5 | 4-of-7 |
 | --- | --- | --- | --- |
-| split | 0.009 ms | 0.009 ms | 0.013 ms |
-| combine (reconstruct) | 0.033 ms | 0.219 ms | 0.424 ms |
-| commitment root | 0.058 ms | 0.093 ms | 0.115 ms |
-| proof verify per share | 0.024 ms | 0.035 ms | 0.035 ms |
-| encode + decode share | 0.003 ms | 0.002 ms | 0.002 ms |
+| split | 0.012 ms | 0.017 ms | 0.017 ms |
+| combine (reconstruct) | 0.047 ms | 0.287 ms | 0.548 ms |
+| commitment root | 0.076 ms | 0.116 ms | 0.160 ms |
+| proof verify per share | 0.032 ms | 0.044 ms | 0.045 ms |
+| encode + decode share | 0.003 ms | 0.003 ms | 0.003 ms |
 
 Sealing adds one X25519 exchange plus HKDF-SHA256 and ChaCha20-Poly1305 per share, which
 stays in the same sub-millisecond band. Reconstruction is the only super-linear step
@@ -66,30 +74,40 @@ resources on a user device").
 
 ### Authentication round trip
 
-Measured in the e2e run and in the console, from challenge request to session:
+From challenge request to session, 30 logins (`measure.py`):
 
-| App | Run | Notes |
-| --- | --- | --- |
-| Portal Klinik | ~30 ms | two HTTP round trips + one ECDSA sign; Besu is not contacted on this path |
-| Pasar Digital | ~30 ms | independent challenge |
+| Path | Median | p95 | Notes |
+| --- | --- | --- | --- |
+| challenge + EIP-712 sign + verify | 48.0 ms | 64.4 ms | two HTTP round trips, one ECDSA sign, one `eth_call` to read the DID document; no transaction |
 
 The NFR-08 target is 3 s excluding chain confirmation. Authentication never waits for a
-transaction: the server verifies the signature against the key already stored on chain.
+transaction: the server checks the signature against the key read from the chain.
 
 ### Recovery
 
-The only mandatory wait is the timelock (contract parameter, 20 s in the demo). Client work
-— request, open 3 envelopes, verify 3 Merkle proofs, reconstruct, sign — is a few
-milliseconds. Transactions land in the next QBFT block (2 s cadence); the demo waits for the
+| Step (device's view, 3-of-5) | Median | n |
+| --- | --- | --- |
+| `initiateRecovery` relayed and confirmed | 1959 ms | 3 |
+| open share ticket | 26.7 ms | 3 |
+| one guardian approval (unseal its key + rewrap its share) | 23.8 ms | 9 |
+| release k shares | 26.2 ms | 3 |
+| open + verify + reconstruct on the device | 1.1 ms | 3 |
+| `executeRecovery` relayed and confirmed | 2062 ms | 3 |
+
+The only mandatory wait is the timelock (contract parameter, 20 s in the demo) plus however
+long the owner needs to reach k guardians. Relayed transactions take about one QBFT block
+(2 s cadence) to confirm; everything else is tens of milliseconds. The demo waits for the
 timelock by wall clock, no `evm_increaseTime` shortcut.
 
 ### Chain cost
 
 | Operation | Gas used | Events |
 | --- | --- | --- |
-| `register` | 123,712 | 1 |
-| `initiateRecovery` | 144,145 | 1 |
-| `executeRecovery` | 69,224 | 2 (executed + rotated) |
+| `register` | 123,745 | 1 |
+| `initiateRecovery` | 142,834 | 1 |
+| `executeRecovery` | 69,371 | 2 (executed + rotated) |
+| `cancelRecovery` | 39,616 | 1 |
+| `rotateAuthKey` | 44,154 | 1 |
 
 The on-chain document carries no share and no secret: 20 B + 20 B + 32 B + 2 B + ~13 B per
 identity, plus events.
@@ -166,9 +184,9 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 | NFR-05 | Encrypted communication | partial | nginx can terminate TLS but the demo runs HTTP on localhost |
 | NFR-06 | Smart-contract security mitigations | partial | no external calls/delegatecall, custom errors, malleability check, checked math; unaudited |
 | NFR-07 | No recovery below k shares | done | contract cannot see shares; API releases only after k guardian approvals; client and tests cover k−1 |
-| NFR-08 | Authentication ≤ 3 s excl. chain | done | ~30 ms locally |
+| NFR-08 | Authentication ≤ 3 s excl. chain | done | median 48 ms, p95 64 ms locally |
 | NFR-09 | DID resolution responsive | done | single `eth_call`, sub-100 ms locally |
-| NFR-10 | SSS efficient on device | done | 0.002–0.424 ms per operation |
+| NFR-10 | SSS efficient on device | done | 0.003–0.548 ms per operation |
 | NFR-11 | Minimal on-chain data | done | ~87 bytes/document + events; one root instead of n hashes |
 | NFR-12 | Tolerate lost shares | done | any k of n; demo loses 2 of 5 |
 | NFR-13 | Identity consistency across apps | done | both apps read the same document |
