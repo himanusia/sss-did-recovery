@@ -4,6 +4,7 @@ export interface Health {
   registry: string;
   relayer: string;
   recoveryDelay: number;
+  recoveryWindow: number;
   apps: Record<string, string>;
   challengeTtlSeconds: number;
   sessionTtlSeconds: number;
@@ -31,12 +32,19 @@ export interface RecoveryRequest {
   shareCount: number;
   requestedAt: number;
   executeAfter: number;
+  expiresAt: number;
   executed: boolean;
   cancelled: boolean;
 }
 
 export interface AuditEvent {
-  type: 'registered' | 'recovery-initiated' | 'recovery-cancelled' | 'recovery-executed' | 'key-rotated';
+  type:
+    | 'registered'
+    | 'recovery-initiated'
+    | 'recovery-cancelled'
+    | 'recovery-executed'
+    | 'key-rotated'
+    | 'deactivated';
   didHash: string;
   txHash: string;
   blockNumber: number;
@@ -101,6 +109,29 @@ export interface ShareBundle {
   ciphertext: string;
 }
 
+export interface TicketOpened {
+  ticketId: string;
+  code: string;
+  threshold: number;
+  holders: string[];
+}
+
+export interface TicketStatus {
+  ticketId: string;
+  requestId: string;
+  code: string;
+  threshold: number;
+  approvals: string[];
+  ready: boolean;
+  released: boolean;
+  createdAt: string;
+}
+
+export interface GuardianTicket extends TicketStatus {
+  didHash: string;
+  holders: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -132,15 +163,39 @@ export const api = {
 
   guardians: () => call<{ guardians: GuardianInfo[] }>('/api/guardians'),
   shareStatus: (did: string) => call<ShareStatus>(`/api/shares/${encodeURIComponent(did)}`),
-  depositShares: (body: { did: string; shareRoot: string; envelopes: SealedEnvelope[] }) =>
+  depositShares: (body: { did: string; shareRoot: string; envelopes: SealedEnvelope[]; signature: string }) =>
     call<{ did: string; deposited: number }>('/api/shares/deposit', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  requestShares: (body: { did: string; transportPublicKey: string; count: number }) =>
-    call<{ requestId: string; count: number; shares: ShareBundle[] }>('/api/recovery/shares', {
+  openTicket: (body: { did: string; requestId: string; transportPublicKey: string }) =>
+    call<TicketOpened>('/api/recovery/tickets', { method: 'POST', body: JSON.stringify(body) }),
+  ticketStatus: (ticketId: string) => call<TicketStatus>(`/api/recovery/tickets/${encodeURIComponent(ticketId)}`),
+  releaseShares: (ticketId: string) =>
+    call<{ ticketId: string; count: number; shares: ShareBundle[] }>(
+      `/api/recovery/tickets/${encodeURIComponent(ticketId)}/shares`,
+      { method: 'POST' },
+    ),
+
+  guardianTickets: (token: string) =>
+    call<{ tickets: GuardianTicket[]; guardians: GuardianInfo[] }>('/api/guardian/tickets', {
+      headers: { 'X-Guardian-Token': token },
+    }),
+  guardianApprove: (token: string, ticketId: string, guardianId: string) =>
+    call<{ ticketId: string; approvals: string[]; ready: boolean }>(
+      `/api/guardian/tickets/${encodeURIComponent(ticketId)}/approve`,
+      { method: 'POST', headers: { 'X-Guardian-Token': token }, body: JSON.stringify({ guardianId }) },
+    ),
+
+  prepareRotate: (did: string, newAuthKey: string) =>
+    call<{ digest: string; version: number }>('/api/identity/rotate/prepare', {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ did, newAuthKey }),
+    }),
+  rotate: (did: string, newAuthKey: string, signature: string) =>
+    call<{ txHash: string; document: DIDDocument }>('/api/identity/rotate', {
+      method: 'POST',
+      body: JSON.stringify({ did, newAuthKey, signature }),
     }),
 
   prepareRegister: (body: {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Store } from '../identity';
-import { createIdentity, type CreateStep } from '../identity';
+import { createIdentity, rotateAuthKey, type CreateStep } from '../identity';
 import { api } from '../api';
 import { Card, Hash, KeyValue, Pill, StepList, short } from '../components';
 
@@ -32,6 +32,7 @@ export function IdentityScreen({
   const [confirmLost, setConfirmLost] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [distributed, setDistributed] = useState<number | null>(null);
+  const [rotating, setRotating] = useState(false);
 
   const identity = store.identity;
 
@@ -63,6 +64,21 @@ export function IdentityScreen({
       toast('Registrasi gagal', 'danger');
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function rotate() {
+    if (!identity) return;
+    setRotating(true);
+    setError(null);
+    try {
+      const next = await rotateAuthKey(identity);
+      onStore({ ...store, identity: next });
+      toast('Auth key dirotasi. Sesi dari kunci lama ikut dicabut.', 'ok');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRotating(false);
     }
   }
 
@@ -251,7 +267,13 @@ export function IdentityScreen({
               </div>
             </li>
           </ul>
+          {error && <p className="error-box">{error}</p>}
           <div className="actions actions-end">
+            {identity.authPrivateKey && (
+              <button className="btn btn-small btn-ghost" onClick={rotate} disabled={rotating}>
+                {rotating ? 'Merotasi…' : 'Rotasi auth key'}
+              </button>
+            )}
             {identity.authPrivateKey ? (
               confirmLost ? (
                 <div className="confirm">
@@ -311,7 +333,9 @@ export function IdentityScreen({
         </div>
         <p className="footnote">
           Guardian di demo ini adalah layanan yang berjalan bersama API supaya seluruh cerita bisa dijalankan di satu
-          mesin. Kotaknya nyata: tanpa kunci privat guardian, isi envelope tidak bisa dibuka, termasuk oleh server.
+          mesin. Kotaknya nyata: tanpa kunci privat guardian isi envelope tidak bisa dibuka, dan kunci itu disimpan
+          terenkripsi, jadi dump database saja tidak membuka share. Proses API yang berjalan memegang kunci guardian;
+          share hanya keluar lewat tiket yang disetujui k guardian.
         </p>
       </Card>
 

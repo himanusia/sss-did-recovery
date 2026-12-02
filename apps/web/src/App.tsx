@@ -6,8 +6,9 @@ import { IdentityScreen } from './screens/Identity';
 import { AuthScreen } from './screens/Auth';
 import { RecoveryScreen } from './screens/Recovery';
 import { AuditScreen } from './screens/Audit';
+import { GuardianScreen } from './screens/Guardian';
 
-type Tab = 'identity' | 'auth' | 'recovery' | 'audit';
+type Tab = 'identity' | 'auth' | 'recovery' | 'guardian' | 'audit';
 
 const TABS: { id: Tab; label: string; title: string; subtitle: string; index: string }[] = [
   {
@@ -32,11 +33,18 @@ const TABS: { id: Tab; label: string; title: string; subtitle: string; index: st
     index: '03',
   },
   {
+    id: 'guardian',
+    label: 'Guardian',
+    title: 'Konsol guardian',
+    subtitle: 'Cocokkan kode dari pemilik, lalu setujui pelepasan share',
+    index: '04',
+  },
+  {
     id: 'audit',
     label: 'Audit',
     title: 'Audit trail',
     subtitle: 'Event registrasi, rotasi, dan pemulihan langsung dari chain',
-    index: '04',
+    index: '05',
   },
 ];
 
@@ -61,6 +69,13 @@ function Icon({ name }: { name: Tab }) {
         <>
           <path d="M12 3.5 5.5 6v5.2c0 4 2.7 7.3 6.5 9.3 3.8-2 6.5-5.3 6.5-9.3V6L12 3.5Z" {...common} />
           <path d="M12 9v4M12 15.6v.2" {...common} />
+        </>
+      )}
+      {name === 'guardian' && (
+        <>
+          <circle cx="8" cy="9" r="2.6" {...common} />
+          <circle cx="16" cy="9" r="2.6" {...common} />
+          <path d="M3.5 18c.8-2.4 2.5-3.6 4.5-3.6s3.7 1.2 4.5 3.6M11.5 18c.8-2.4 2.5-3.6 4.5-3.6s3.7 1.2 4.5 3.6" {...common} />
         </>
       )}
       {name === 'audit' && (
@@ -165,7 +180,7 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div className="topbar-text">
-            <span className="crumb mono">{active.index} / 04</span>
+            <span className="crumb mono">{active.index} / 0{TABS.length}</span>
             <h1>{active.title}</h1>
             <p className="muted">{active.subtitle}</p>
           </div>
@@ -191,6 +206,9 @@ export default function App() {
           </div>
           <div className="tab-panel" hidden={tab !== 'recovery'}>
             <RecoveryScreen store={store} onStore={setStore} toast={notify} goAuth={() => setTab('auth')} />
+          </div>
+          <div className="tab-panel" hidden={tab !== 'guardian'}>
+            <GuardianScreen toast={notify} />
           </div>
           <div className="tab-panel" hidden={tab !== 'audit'}>
             <AuditScreen store={store} health={health} />

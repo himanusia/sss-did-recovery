@@ -1,19 +1,21 @@
-import { Wallet, getBytes } from 'ethers';
+import { Wallet, getBytes, keccak256, toUtf8Bytes } from 'ethers';
 import {
   buildShareProof,
   combineShares,
   createAuthKeyPair,
   didHash,
+  fromHex,
   newDid,
   randomScalar,
   recoveryAddress,
+  secureShuffle,
   shareRoot,
   splitSecret,
   toEnvelope,
-  verifyShareProof,
+  verifyShare,
 } from '@sss/crypto';
 import { api, type DIDDocument, type GuardianInfo, type SealedEnvelope } from './api';
-import { openSealed, sealTo, transportKeyPair, hexOf } from './sealing';
+import { openSealed, sealTo, ticketCode, transportKeyPair, hexOf } from './sealing';
 
 export interface IdentityRecord {
   did: string;
@@ -43,6 +45,10 @@ export interface PendingRecovery {
   newShareCount: number;
   /** Sealed envelopes for the next share set, deposited right after rotation. */
   newEnvelopes: SealedEnvelope[];
+  /** Share ticket: transport key bound to this request, approved by guardians. */
+  ticketId?: string;
+  ticketCode?: string;
+  transportPrivateKey?: string;
 }
 
 export interface Store {
@@ -94,11 +100,7 @@ export function createMaterial(threshold: number, shareCount: number, guardians:
   const shares = splitSecret(secret, threshold, shareCount);
   const root = shareRoot(shares);
 
-  const order = Array.from({ length: guardians.length }, (_, index) => index);
-  for (let i = order.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
-  }
+  const order = secureShuffle(Array.from({ length: guardians.length }, (_, index) => index));
 
   const envelopes = shares.map((share, position) => {
     const guardian = guardians[order[position] % guardians.length];
@@ -109,6 +111,36 @@ export function createMaterial(threshold: number, shareCount: number, guardians:
   });
 
   return { recoveryAddress: recoveryAddress(secret), shareRoot: root, envelopes };
+}
+
+/**
+ * The message an auth key signs to (re)place its envelopes. Byte-identical to
+ * services/api/app/deposit.py: without it the API refuses the deposit, so nobody
+ * else can overwrite this identity's mailboxes.
+ */
+export function depositMessage(
+  chainId: number,
+  registry: string,
+  didHashValue: string,
+  root: string,
+  envelopes: SealedEnvelope[],
+): string {
+  const lines = envelopes.map((item) => `${item.guardianId}:${item.ciphertext.toLowerCase()}`).join('\n');
+  return [
+    'sss-did deposit v1',
+    `chain: ${chainId}`,
+    `registry: ${registry.toLowerCase()}`,
+    `did: ${didHashValue.toLowerCase()}`,
+    `root: ${root.toLowerCase()}`,
+    `envelopes: ${keccak256(toUtf8Bytes(lines))}`,
+  ].join('\n');
+}
+
+async function depositSigned(privateKey: string, did: string, root: string, envelopes: SealedEnvelope[]) {
+  const health = await api.health();
+  const message = depositMessage(health.chainId, health.registry, didHash(did), root, envelopes);
+  const signature = await new Wallet(privateKey).signMessage(message);
+  return api.depositShares({ did, shareRoot: root, envelopes, signature });
 }
 
 export type CreateStep = 'auth-key' | 'shares' | 'commitment' | 'signature' | 'relay' | 'distribute';
@@ -147,7 +179,7 @@ export async function createIdentity(
   const registered = await api.register({ ...payload, signature });
 
   onStep('distribute');
-  await api.depositShares({ did, shareRoot: material.shareRoot, envelopes: material.envelopes });
+  await depositSigned(auth.privateKey, did, material.shareRoot, material.envelopes);
 
   return {
     did,
@@ -183,7 +215,7 @@ export async function beginRecovery(
     shareCount,
   });
 
-  return {
+  const pending: PendingRecovery = {
     requestId: result.requestId,
     executeAfter: result.executeAfter,
     initiatedAt: Date.now(),
@@ -196,6 +228,25 @@ export async function beginRecovery(
     newShareCount: shareCount,
     newEnvelopes: material.envelopes,
   };
+  return ensureTicket(identity, pending);
+}
+
+/**
+ * Binds a fresh transport key to the open request. The code is computed here,
+ * from our own key, and must match the server's: it is what the owner reads
+ * to each guardian before they approve.
+ */
+export async function ensureTicket(identity: IdentityRecord, pending: PendingRecovery): Promise<PendingRecovery> {
+  if (pending.ticketId && pending.transportPrivateKey) return pending;
+  const transport = transportKeyPair();
+  const opened = await api.openTicket({
+    did: identity.did,
+    requestId: pending.requestId,
+    transportPublicKey: hexOf(transport.publicKey),
+  });
+  const local = ticketCode(identity.didHash, pending.requestId, transport.publicKey);
+  if (opened.code !== local) throw new Error('kode tiket dari server tidak cocok dengan kunci transport perangkat ini');
+  return { ...pending, ticketId: opened.ticketId, ticketCode: local, transportPrivateKey: hexOf(transport.privateKey) };
 }
 
 export interface RecoveryOutcome {
@@ -205,9 +256,10 @@ export interface RecoveryOutcome {
 }
 
 /**
- * Asks the network for k rewrapped shares, opens them with an ephemeral key,
- * checks every Merkle proof against the on-chain root, reconstructs the secret
- * locally and signs the rotation. No share or secret leaves this function.
+ * Collects the k shares released to this device's ticket (after k guardians
+ * approved it), opens them with the ticket's transport key, verifies each share
+ * against the on-chain root, reconstructs the secret locally and signs the
+ * rotation. No share or secret leaves this function.
  */
 export async function completeRecovery(
   identity: IdentityRecord,
@@ -219,29 +271,27 @@ export async function completeRecovery(
   if (prepared.request.requestId !== pending.requestId) {
     throw new Error('request pemulihan berubah, muat ulang halaman');
   }
-  const threshold = prepared.request.threshold;
-  const transport = transportKeyPair();
-  const bundle = await api.requestShares({
-    did: identity.did,
-    transportPublicKey: hexOf(transport.publicKey),
-    count: threshold,
-  });
+  if (!pending.ticketId || !pending.transportPrivateKey) throw new Error('tiket share belum dibuat');
+  const threshold = prepared.document.threshold;
+  const transportPrivate = fromHex(pending.transportPrivateKey);
+  const bundle = await api.releaseShares(pending.ticketId);
   if (bundle.shares.length < threshold) {
     throw new Error(`jaringan hanya mengembalikan ${bundle.shares.length} share dari ${threshold} yang dibutuhkan`);
   }
 
   onStep('verify');
   const shares = bundle.shares.map((share) => {
-    let envelope: { version: number; index: number; value: string; proof: Parameters<typeof verifyShareProof>[0] };
+    let envelope: { version: number; index: number; value: string; proof: Parameters<typeof verifyShare>[1] };
     try {
-      envelope = JSON.parse(new TextDecoder().decode(openSealed(share.ciphertext, transport.privateKey)));
+      envelope = JSON.parse(new TextDecoder().decode(openSealed(share.ciphertext, transportPrivate)));
     } catch {
       throw new Error(`share dari ${share.label} tidak bisa dibuka dengan kunci transport ini`);
     }
-    if (!verifyShareProof(envelope.proof, prepared.document.shareRoot)) {
+    const piece = { index: envelope.index, value: BigInt(envelope.value) };
+    if (!verifyShare(piece, envelope.proof, prepared.document.shareRoot)) {
       throw new Error(`share dari ${share.label} tidak cocok dengan commitment on-chain`);
     }
-    return { index: envelope.index, value: BigInt(envelope.value) };
+    return piece;
   });
 
   onStep('reconstruct');
@@ -258,11 +308,7 @@ export async function completeRecovery(
   const executed = await api.executeRecovery(identity.did, pending.requestId, signature);
 
   onStep('distribute');
-  await api.depositShares({
-    did: identity.did,
-    shareRoot: pending.newShareRoot,
-    envelopes: pending.newEnvelopes,
-  });
+  await depositSigned(pending.newAuthPrivateKey, identity.did, pending.newShareRoot, pending.newEnvelopes);
 
   return {
     document: executed.document,
@@ -287,4 +333,23 @@ export async function cancelRecovery(identity: IdentityRecord, pending: PendingR
   const signature = await wallet.signMessage(getBytes(prepared.digest));
   const result = await api.cancelRecovery(identity.did, pending.requestId, signature);
   return result.txHash;
+}
+
+/**
+ * Voluntary auth-key rotation (new device, routine hygiene), signed by the
+ * current auth key. Recovery key and share set stay as they are, and every
+ * session opened with the old key is revoked by the API.
+ */
+export async function rotateAuthKey(identity: IdentityRecord): Promise<IdentityRecord> {
+  if (!identity.authPrivateKey) throw new Error('kunci autentikasi tidak tersedia di perangkat ini');
+  const next = createAuthKeyPair();
+  const prepared = await api.prepareRotate(identity.did, next.address);
+  const signature = await new Wallet(identity.authPrivateKey).signMessage(getBytes(prepared.digest));
+  const result = await api.rotate(identity.did, next.address, signature);
+  return {
+    ...identity,
+    authPrivateKey: next.privateKey,
+    authAddress: next.address,
+    version: result.document.version,
+  };
 }

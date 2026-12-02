@@ -9,6 +9,7 @@ const LABELS: Record<AuditEvent['type'], { title: string; tone: 'ok' | 'warn' | 
   'recovery-cancelled': { title: 'Pemulihan dibatalkan', tone: 'neutral' },
   'recovery-executed': { title: 'Pemulihan dieksekusi', tone: 'accent' },
   'key-rotated': { title: 'Auth key dirotasi', tone: 'accent' },
+  deactivated: { title: 'DID dinonaktifkan', tone: 'danger' },
 };
 
 function formatValue(key: string, value: string | number): string {
