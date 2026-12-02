@@ -175,20 +175,25 @@ should be able to say who holds which share.
    verification code (`XXXX-XXXX`) from DID, request id and transport key; the device
    computes it locally and refuses a server code that differs.
 4. The owner reads the code to the guardians out of band. Each guardian approves the ticket
-   only if the code matches (guardian console, `X-Guardian-Token`). A guardian that holds no
-   share for the DID cannot approve.
-5. With `k` approvals, the API picks **k approving guardians at random**; each unseals its
-   own box and reseals the payload to the ticket's transport key. A ticket dies with its
-   request (cancelled, executed or expired → 410).
+   only if the code matches, signing in with **its own token** (`X-Guardian-Token`). The token
+   is what unseals that guardian's private key (HKDF of token + `GUARDIAN_MASTER_KEY`); in that
+   request the API opens the guardian's box, rewraps the share to the ticket's transport key,
+   stores the ciphertext and drops the key. A guardian that holds no share cannot approve.
+5. With `k` approvals, the API hands out **k of the rewrapped shares, picked at random** —
+   no guardian key is needed for that. A ticket dies with its request (cancelled, executed
+   or expired → 410).
 6. The device opens the boxes, verifies each share against the root (the leaf is recomputed
    from the share, not taken from the envelope), reconstructs, signs the rotation.
 
 Consequences: nobody can pull shares for someone else's DID by calling the API; a database
-dump yields ciphertext, and the guardian private keys in it are sealed with
-`GUARDIAN_MASTER_KEY`, so the dump alone opens nothing; a guardian learns nothing about its
-own share without opening it; the device cannot target a specific guardian. Because the
-demo guardians run inside the API process, a compromised *running* API can open boxes —
-see the residual risks.
+dump yields ciphertext, and each guardian key in it is sealed under a token the server never
+stores, so neither the dump, nor the master key, nor the idle API process opens anything; a
+guardian learns nothing about its own share without opening it; the device cannot target a
+specific guardian.
+
+If the owner's device is gone and someone else's request is open, the owner opens a ticket on
+*that* request, the guardians release the shares to it, and the device rebuilds the recovery
+key and cancels the request with it; then it opens its own.
 
 Deposits are signed (EIP-191 text) by the DID's current auth key over chain, registry, DID,
 root and a hash of the envelopes, so nobody else can replace a DID's mailboxes with junk.
@@ -230,13 +235,10 @@ Residual risks (documented, not solved here):
 - The demo keeps the pending share set as ciphertext in localStorage so a page reload does
   not lose the request; the plaintext secret is reconstructed only in memory and never
   persisted. A production client would keep the pending set in device secure storage.
-- Guardians are services co-located with the API and one operator approves for all of them
-  with one console token. A compromised running API process holds the guardian keys and could
-  open every box; production runs each guardian as its own service with its own key and its
-  own approval channel.
-- The relayer key defaults to the well-known Hardhat account #0 because the genesis funds it.
-  The RPC is bound to loopback, so only the API can use it; a public deployment must
-  regenerate the genesis with a private relayer key.
+- Guardians are services co-located with the API. Each has its own token and its key is only
+  unsealed while that guardian approves, but a compromised API process would see the key of
+  every guardian that approves while it is compromised. Production runs each guardian as its
+  own service with its own key.
 - Guardians are services co-located with the API: the custody model is real, the social and
   transport layer is not.
 

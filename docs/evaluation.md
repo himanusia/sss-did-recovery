@@ -111,7 +111,10 @@ identity, plus events.
 | Share tampering is detected | mutate one share | Merkle root changes, proof fails |
 | Server cannot read a share from a dump | database dump review | rows start with `SD1`; guardian keys sealed at rest (`test_guardian_keys_are_sealed_at_rest`) |
 | Nobody pulls shares without approval | open ticket, no approvals | 403 `awaiting_approval`; old open endpoint gone |
-| Guardian console needs its token | no / wrong `X-Guardian-Token` | 401 `guardian_auth` |
+| Each guardian needs its own token | none, wrong, another guardian's secret | 401 `guardian_auth` |
+| Guardian keys need the guardian's token | master key alone, other token | AEAD rejects (`test_guardian_keys_are_sealed_under_each_guardians_token`) |
+| Release needs no guardian key | approve, then break the master key, release | shares still reconstruct (`test_release_needs_no_guardian_key`) |
+| Owner clears a junk request without the device | ticket on the junk request, recovery-key cancel | `test_owner_clears_a_junk_request_through_the_guardians` + UI run |
 | Deposit needs the auth key | unsigned, stranger-signed, reordered envelopes | 400 / 401 `bad_signature` |
 | Junk request cannot block for good | request expires; recovery key cancels | `DIDRegistry.test.ts` audit regressions |
 | Sessions die on key rotation | rotate, reuse old session | 401 `session_revoked` (pytest + e2e step 09) |
@@ -183,11 +186,10 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
   finality and 2 s blocks; it says nothing about public-network gas markets or reorgs.
   Login latency excludes chain interaction by design; recovery latency is dominated by the
   timelock, not the EVM.
-- **Simulated guardians.** Guardians are services co-located with the API, and one operator
-  approves tickets for all of them. The envelopes and the approval gate are real (a database
-  dump opens nothing, and no share leaves without k approvals), but the running API process
-  holds the guardian keys, and the social layer — who the guardians are, how the owner reaches
-  them to read the code — is only simulated. This is the main external-validity gap.
+- **Simulated guardians.** Guardians are services co-located with the API. Each has its own
+  token, and its key is unsealed only while it approves, but a compromised API process would
+  see those keys; the social layer — who the guardians are, how the owner reaches them to read
+  the code — is only simulated. This is the main external-validity gap.
 - **Single machine.** Benchmarks do not cover low-end phones, browser crypto variance, or
   network jitter between the device and the API.
 - **No independent audit.** Security claims are limited to the tested properties; the
@@ -198,7 +200,7 @@ prototype-grade mechanism; **gap** = intentionally out of scope.
 ## 8. What to run when demonstrating
 
 1. `scripts/stack.sh boot` — capture the four validators, chain id and deployed registry.
-2. `scripts/stack.sh test` — capture 13 + 18 + 50 passing tests.
+2. `scripts/stack.sh test` — capture 13 + 18 + 52 passing tests.
 3. `scripts/stack.sh demo` — capture the 10-step transcript.
 4. `npm run bench -w @sss/crypto` — capture the timing table.
 5. Open `http://127.0.0.1:8080`, create an identity, log in to both apps, simulate a lost
