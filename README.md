@@ -70,9 +70,19 @@ when idle; <https://s.himanusia.com/wake> resumes it.
 Requirements: Docker, Node 20+, [uv](https://docs.astral.sh/uv/).
 
 ```bash
-scripts/stack.sh boot        # QBFT network + Postgres + deploy + API + console
+scripts/stack.sh boot        # generate network (first run) + Postgres + deploy + guardian tokens + API + console
 open http://127.0.0.1:8080   # console (nginx, proxies /api to the API container)
 scripts/stack.sh demo        # 10-step end-to-end story against the running API
+```
+
+The first `boot` creates three machine-local secrets, all gitignored: `infra/besu/networkFiles/`
+(validator keys + genesis), `.env` (relayer key, bootnodes, `GUARDIAN_MASTER_KEY`, contract
+address) and `.guardian-tokens` (one token per guardian, mode 600). To play the guardians in the
+console, sign in on the **Guardian** tab with each guardian's token from `.guardian-tokens`.
+
+```bash
+# upgrading a machine that ran an older build (committed network files, shared keys):
+scripts/stack.sh reset && scripts/stack.sh boot   # wipes chain + database volumes
 ```
 
 `stack.sh` is the only entry point you need:
@@ -83,15 +93,18 @@ scripts/stack.sh demo        # 10-step end-to-end story against the running API
 | `dev` | start network + database only, then run API/web from source |
 | `deploy` | (re)deploy the registry on the running network and write `.env` |
 | `demo` | run `services/api/scripts/e2e_demo.py` against `API_URL` (default `:8788`) |
-| `test` | 13 crypto tests, 18 contract tests, 50 API tests |
-| `down` / `reset` | stop containers / stop and wipe volumes and generated keys |
-| `generate` | regenerate validator keys + genesis (rotates the network identity) |
+| `test` | 13 crypto tests, 18 contract tests, 52 API tests |
+| `down` / `reset` | stop containers / wipe volumes, generated network, `.env` and guardian tokens |
+| `generate` | new validator keys, relayer key and genesis (after `reset`; `boot` does it on first run) |
+| `provision` | mint tokens for guardians that have none, merged into `.guardian-tokens` |
 
 Running from source instead of Docker:
 
 ```bash
 scripts/stack.sh dev
-cd services/api && uv sync && CONTRACT_ADDRESS=$(sed -n 's/^CONTRACT_ADDRESS=//p' ../../.env) uv run python -m app.main
+cd services/api && uv sync && set -a && . ../../.env && set +a
+DATABASE_URL=postgresql://sss:sss@127.0.0.1:5433/sss uv run python -m app.provision > ../../.guardian-tokens  # once
+uv run python -m app.main
 npm run dev:web              # http://127.0.0.1:5173, proxies /api to :8788
 ```
 
@@ -99,8 +112,8 @@ npm run dev:web              # http://127.0.0.1:5173, proxies /api to :8788
 
 `infra/besu/config/qbft-config.json` is the input for Besu's own
 `operator generate-blockchain-config`, so the genesis (including the QBFT `extraData`
-validator list) is produced by the client rather than hand-assembled. The generated
-`networkFiles/` directory is committed: four node keys, four validator addresses, genesis.
+validator list) is produced by the client rather than hand-assembled. `scripts/besu-network.sh`
+runs it per machine and the output (`infra/besu/networkFiles/`) is never committed.
 
 | Property | Value |
 | --- | --- |
@@ -108,12 +121,12 @@ validator list) is produced by the client rather than hand-assembled. The genera
 | chainId / networkId | 1337 |
 | Block period | 2 s |
 | Timelock (`recoveryDelay`) | 20 s in the demo, constructor argument |
-| Relayer | Hardhat account #0, funded in the genesis alloc |
-| Keys | demo fixtures only — never use them on a reachable network |
+| Relayer | fresh key per machine (in `.env`), the only account funded in the genesis |
+| Keys | generated locally; no key in the repository |
 
 Regenerating the network (`scripts/stack.sh generate`) changes the validator set, the
-genesis file and the bootnode enodes in `docker-compose.yml` together; existing volumes
-become unreadable, so run `scripts/stack.sh reset` first.
+genesis, the bootnode list and the relayer key together; existing volumes become unreadable,
+so run `scripts/stack.sh reset` first.
 
 ## Tests
 
@@ -144,8 +157,8 @@ The API suite needs the database: `docker compose up -d postgres` (part of `stac
 | `POST` | `/api/recovery/tickets` | bind a transport key to the open request; returns the verification code |
 | `GET` | `/api/recovery/tickets/:id` | approvals so far, ready or not |
 | `POST` | `/api/recovery/tickets/:id/shares` | after k approvals: k random approving guardians rewrap to the ticket key |
-| `GET` | `/api/guardian/tickets` | guardian console: open tickets (`X-Guardian-Token`) |
-| `POST` | `/api/guardian/tickets/:id/approve` | guardian console: approve as one share holder |
+| `GET` | `/api/guardian/tickets` | a guardian's open tickets (its own `X-Guardian-Token`) |
+| `POST` | `/api/guardian/tickets/:id/approve` | the guardian unseals its key with its token and rewraps its share to the ticket |
 | `POST` | `/api/identity/rotate/prepare`, `/api/identity/rotate` | voluntary auth-key rotation |
 | `POST` | `/api/identity/deactivate/prepare`, `/api/identity/deactivate` | revoke the DID (recovery key) |
 | `POST` | `/api/auth/challenge` | issue a one-shot EIP-712 challenge |
@@ -177,11 +190,11 @@ Off chain (PostgreSQL, `services/api/migrations/`):
 
 | Table | Purpose |
 | --- | --- |
-| `guardians` | demo guardian services: label, X25519 public key, private key sealed with `GUARDIAN_MASTER_KEY` |
+| `guardians` | demo guardian services: label, X25519 public key, private key sealed under the guardian's own token (+ `GUARDIAN_MASTER_KEY` pepper) |
 | `guardian_envelopes` | sealed share ciphertext per (DID, guardian) — opaque to the server |
 | `challenges` | single-use EIP-712 challenges with expiry |
 | `sessions` | bearer sessions, so a second API instance agrees |
-| `share_tickets`, `share_ticket_approvals` | transport key + code per recovery ticket, guardian approvals, who released |
+| `share_tickets`, `share_ticket_approvals` | transport key + code per recovery ticket; each approval holds that guardian's share rewrapped to the ticket key |
 | `relay_locks` | one relayer transaction per DID across API instances |
 
 ## Measured (local machine, Besu QBFT + PostgreSQL)
@@ -234,7 +247,7 @@ Design rationale: [`docs/decisions.md`](docs/decisions.md). Architecture and thr
 ## Repository layout
 
 ```
-infra/besu/               QBFT genesis config, generated validator keys, network files
+infra/besu/               QBFT genesis config (network files are generated locally, gitignored)
 packages/crypto           Shamir, commitments, DID helpers, share envelopes (+ bench)
 packages/contracts        DIDRegistry.sol, Hardhat tests, deploy script (network: besu)
 services/api              Python FastAPI backend, PostgreSQL migrations, pytest suite

@@ -111,9 +111,13 @@ against it. Hardhat's in-process EVM remains the runner for contract unit tests 
 exercises the real path: 2 s blocks, a validator set in `extraData` (which needs the POA
 middleware in web3), zero gas price, and transactions that actually take a block to confirm.
 
-**Cost.** Generated validator keys and genesis are committed as **demo fixtures**; they must
-never be reused on a reachable network. Unit tests still use the in-process EVM because
-spinning four containers per test is slow; the e2e script is the Besu gate.
+**Cost.** Unit tests still use the in-process EVM because spinning four containers per test
+is slow; the e2e script is the Besu gate.
+
+**Correction (audit, 2026-12).** Validator keys and the genesis used to be committed, and the
+relayer was Hardhat account #0, whose private key is public. Now `scripts/besu-network.sh`
+generates the validator keys, a fresh relayer key and a genesis that funds only that relayer on
+each machine; none of it is committed (`infra/besu/networkFiles/` and `.env` are gitignored).
 
 ## ADR-08 — PostgreSQL for challenges, sessions, envelopes and locks
 
@@ -181,10 +185,11 @@ the identity; a database dump did the same. The documentation claimed the opposi
 **Decision.**
 - Shares leave a mailbox only through a ticket: the device binds a fresh transport key to the
   open on-chain request, both sides derive a 40-bit code from (DID, request, key), the owner
-  reads the code to the guardians out of band, and at least `k` share holders approve it in the
-  token-gated guardian console. The API then samples `k` approving guardians at random.
-- Guardian private keys are sealed at rest with `GUARDIAN_MASTER_KEY` (ChaCha20-Poly1305, the
-  guardian id as AAD); rows written by the old build are sealed and erased at boot.
+  reads the code to the guardians out of band, and at least `k` share holders approve it.
+- Every guardian has its own token (`python -m app.provision`, shown once, never stored). Its
+  private key is sealed under HKDF(token, salt = `GUARDIAN_MASTER_KEY`); approving with the
+  token unseals the key, rewraps that guardian's share to the ticket key and drops the key.
+  Release then hands out `k` of the rewrapped shares at random and needs no key at all.
 - Deposits must be signed by the DID's current auth key.
 
 **Why.** In threshold recovery the guardians *are* the authorisation step; a guardian that
@@ -192,5 +197,5 @@ hands its share to whoever asks provides none. A 40-bit code makes grinding a tr
 that collides with the owner's code impractical, and computing it on the device stops the
 server from showing a code for a different key.
 
-**Cost.** One operator approves for all demo guardians, and the running API process holds
-their keys. Both are stated as residual risks; production separates the guardians.
+**Cost.** The demo guardians still run inside the API process, so a compromised API sees the
+key of a guardian while it approves. Production runs each guardian as its own service.
