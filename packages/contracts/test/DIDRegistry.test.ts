@@ -4,13 +4,14 @@ import { time } from '@nomicfoundation/hardhat-network-helpers';
 import type { DIDRegistry } from '../typechain-types';
 
 const DELAY = 3600;
+const WINDOW = 7200;
 const SHARE_ROOT = ethers.keccak256(ethers.toUtf8Bytes('share-set-1'));
 const NEW_SHARE_ROOT = ethers.keccak256(ethers.toUtf8Bytes('share-set-2'));
 
 async function deploy() {
   const [relayer, controller, attacker] = await ethers.getSigners();
   const factory = await ethers.getContractFactory('DIDRegistry');
-  const registry = (await factory.deploy(DELAY)) as unknown as DIDRegistry;
+  const registry = (await factory.deploy(DELAY, WINDOW)) as unknown as DIDRegistry;
   await registry.waitForDeployment();
   return { registry, relayer, controller, attacker };
 }
@@ -291,6 +292,95 @@ describe('DIDRegistry recovery', () => {
 
     await expect(
       registry.initiateRecovery(unknown, newAuth.address, newRecovery.address, NEW_SHARE_ROOT, 2, 3),
+    ).to.be.revertedWithCustomError(registry, 'NotRegistered');
+  });
+});
+
+describe('DIDRegistry audit regressions', () => {
+  async function junkRequest(registry: DIDRegistry, attacker: ethers.Signer, didHash: string) {
+    const junkAuth = ethers.Wallet.createRandom();
+    const junkRecovery = ethers.Wallet.createRandom();
+    await registry.connect(attacker).initiateRecovery(didHash, junkAuth.address, junkRecovery.address, NEW_SHARE_ROOT, 2, 3);
+    return { junkAuth, junkRecovery, requestId: await registry.recoveryRequestCount(didHash) };
+  }
+
+  it('a junk request expires, so it cannot lock the owner out forever', async () => {
+    const { registry, attacker, recovery, didHash } = await registeredIdentity();
+    await junkRequest(registry, attacker, didHash);
+    const fresh = ethers.Wallet.createRandom();
+    const freshRecovery = ethers.Wallet.createRandom();
+
+    await expect(
+      registry.initiateRecovery(didHash, fresh.address, freshRecovery.address, NEW_SHARE_ROOT, 2, 3),
+    ).to.be.revertedWithCustomError(registry, 'RecoveryPending');
+
+    await time.increase(DELAY + WINDOW + 1);
+    const requestId = await openRecovery(registry, didHash, fresh.address, freshRecovery.address);
+    await time.increase(DELAY);
+    const digest = await registry.recoveryDigest(didHash, requestId, fresh.address, freshRecovery.address, NEW_SHARE_ROOT, 2, 3);
+    await registry.executeRecovery(didHash, requestId, await recovery.signMessage(ethers.getBytes(digest)));
+    expect((await registry.getDocument(didHash)).authKey).to.equal(fresh.address);
+  });
+
+  it('an expired request can no longer be executed', async () => {
+    const { registry, recovery, didHash } = await registeredIdentity();
+    const fresh = ethers.Wallet.createRandom();
+    const freshRecovery = ethers.Wallet.createRandom();
+    const requestId = await openRecovery(registry, didHash, fresh.address, freshRecovery.address);
+    await time.increase(DELAY + WINDOW + 1);
+    const digest = await registry.recoveryDigest(didHash, requestId, fresh.address, freshRecovery.address, NEW_SHARE_ROOT, 2, 3);
+    await expect(
+      registry.executeRecovery(didHash, requestId, await recovery.signMessage(ethers.getBytes(digest))),
+    ).to.be.revertedWithCustomError(registry, 'RecoveryExpired');
+  });
+
+  it('the recovery key can cancel a junk request immediately', async () => {
+    const { registry, attacker, recovery, didHash } = await registeredIdentity();
+    const { requestId } = await junkRequest(registry, attacker, didHash);
+    const digest = await registry.cancelDigest(didHash, requestId);
+    await expect(registry.cancelRecovery(didHash, requestId, await recovery.signMessage(ethers.getBytes(digest))))
+      .to.emit(registry, 'RecoveryCancelled')
+      .withArgs(didHash, requestId);
+
+    const fresh = ethers.Wallet.createRandom();
+    await openRecovery(registry, didHash, fresh.address, ethers.Wallet.createRandom().address);
+  });
+
+  it('rotates the auth key with the current auth key, once', async () => {
+    const { registry, auth, didHash } = await registeredIdentity();
+    const next = ethers.Wallet.createRandom();
+    const digest = await registry.rotateDigest(didHash, next.address);
+    const signature = await auth.signMessage(ethers.getBytes(digest));
+    await expect(registry.rotateAuthKey(didHash, next.address, signature))
+      .to.emit(registry, 'KeyRotated')
+      .withArgs(didHash, auth.address, next.address, 2);
+    expect((await registry.getDocument(didHash)).authKey).to.equal(next.address);
+    // the digest commits to the version, so the same signature cannot be replayed
+    await expect(registry.rotateAuthKey(didHash, next.address, signature)).to.be.reverted;
+  });
+
+  it('refuses an auth-key rotation signed by anyone else', async () => {
+    const { registry, recovery, didHash } = await registeredIdentity();
+    const next = ethers.Wallet.createRandom();
+    const digest = await registry.rotateDigest(didHash, next.address);
+    await expect(
+      registry.rotateAuthKey(didHash, next.address, await recovery.signMessage(ethers.getBytes(digest))),
+    ).to.be.revertedWithCustomError(registry, 'InvalidSignature');
+  });
+
+  it('deactivation needs the recovery key and blocks login and recovery', async () => {
+    const { registry, auth, recovery, didHash } = await registeredIdentity();
+    const digest = await registry.deactivateDigest(didHash);
+    await expect(
+      registry.deactivate(didHash, await auth.signMessage(ethers.getBytes(digest))),
+    ).to.be.revertedWithCustomError(registry, 'InvalidSignature');
+
+    await expect(registry.deactivate(didHash, await recovery.signMessage(ethers.getBytes(digest))))
+      .to.emit(registry, 'DIDDeactivated');
+    expect((await registry.getDocument(didHash)).active).to.equal(false);
+    expect(await registry.isAuthKey(didHash, auth.address)).to.equal(false);
+    await expect(
+      registry.initiateRecovery(didHash, ethers.Wallet.createRandom().address, ethers.Wallet.createRandom().address, NEW_SHARE_ROOT, 2, 3),
     ).to.be.revertedWithCustomError(registry, 'NotRegistered');
   });
 });
