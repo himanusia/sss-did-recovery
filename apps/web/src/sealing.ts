@@ -88,3 +88,22 @@ export function openSealed(sealedHex: string, privateKey: Uint8Array): Uint8Arra
 export function hexOf(bytes: Uint8Array): string {
   return `0x${toHex(bytes)}`;
 }
+
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford base32
+
+/**
+ * 40-bit verification code for a share ticket (XXXX-XXXX), computed locally so
+ * the owner reads guardians the code of *their* transport key, not whatever the
+ * server says. Mirrors services/api/app/sealing.py ticket_code.
+ */
+export function ticketCode(didHash: string, requestId: string, transportPublicKey: Uint8Array): string {
+  const material = new TextEncoder().encode(
+    `sss-did/ticket/v1|${didHash.toLowerCase()}|${requestId}|${toHex(transportPublicKey)}`,
+  );
+  const digest = sha256(material);
+  let value = 0n;
+  for (const byte of digest.slice(0, 5)) value = (value << 8n) | BigInt(byte);
+  let out = '';
+  for (let shift = 35n; shift >= 0n; shift -= 5n) out += CODE_ALPHABET[Number((value >> shift) & 31n)];
+  return `${out.slice(0, 4)}-${out.slice(4)}`;
+}

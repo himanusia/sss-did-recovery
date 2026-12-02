@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react';
-import type { DIDDocument } from '../api';
+import type { DIDDocument, TicketStatus } from '../api';
 import { api, ApiError } from '../api';
-import type { PendingRecovery, Store } from '../identity';
-import { beginRecovery, cancelRecovery, completeRecovery, type RecoveryOutcome, type RecoveryStep } from '../identity';
+import type { Store } from '../identity';
+import {
+  beginRecovery,
+  cancelRecovery,
+  completeRecovery,
+  ensureTicket,
+  type RecoveryOutcome,
+  type RecoveryStep,
+} from '../identity';
 import { Card, Countdown, Empty, Hash, KeyValue, Pill, StepList } from '../components';
 
 const STEPS = [
-  { id: 'request', label: 'Minta share ke jaringan', detail: 'k guardian acak, dijawab ke kunci transport' },
+  { id: 'request', label: 'Ambil share yang disetujui', detail: 'k guardian acak dari yang menyetujui tiket' },
   { id: 'verify', label: 'Verifikasi share', detail: 'buka envelope, cek bukti Merkle on-chain' },
   { id: 'reconstruct', label: 'Rekonstruksi secret', detail: 'interpolasi Lagrange di browser' },
   { id: 'signature', label: 'Tanda tangan rotasi', detail: 'recovery key menandatangani kunci baru' },
@@ -37,6 +44,8 @@ export function RecoveryScreen({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RecoveryOutcome | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [ticket, setTicket] = useState<TicketStatus | null>(null);
+  const [stale, setStale] = useState(false);
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -60,6 +69,35 @@ export function RecoveryScreen({
     };
   }, [identity?.did, identity?.version, pending?.requestId]);
 
+  // Poll the ticket while guardians approve it. A 410 means the request behind
+  // it was cancelled or expired, so the device has to start over.
+  useEffect(() => {
+    if (!pending?.ticketId) {
+      setTicket(null);
+      setStale(false);
+      return;
+    }
+    let alive = true;
+    const ticketId = pending.ticketId;
+    async function load() {
+      try {
+        const next = await api.ticketStatus(ticketId);
+        if (alive) {
+          setTicket(next);
+          setStale(false);
+        }
+      } catch (cause) {
+        if (alive && cause instanceof ApiError && (cause.status === 410 || cause.status === 404)) setStale(true);
+      }
+    }
+    load();
+    const timer = window.setInterval(load, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [pending?.ticketId]);
+
   if (!identity) {
     return (
       <Empty title="Belum ada identitas">
@@ -71,6 +109,23 @@ export function RecoveryScreen({
   const owner = identity;
   const ready = pending ? pending.executeAfter * 1000 <= Date.now() : false;
   const isPending = Boolean(pending);
+  const approved = ticket?.ready ?? false;
+
+  async function makeTicket() {
+    if (!pending) return;
+    setError(null);
+    try {
+      onStore({ ...store, pending: await ensureTicket(owner, pending) });
+    } catch (cause) {
+      setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
+    }
+  }
+
+  function startOver() {
+    onStore({ ...store, pending: null });
+    setStale(false);
+    toast('Permintaan lama sudah tidak berlaku. Mulai permintaan baru.', 'warn');
+  }
 
   async function start() {
     setBusy('start');
@@ -79,7 +134,7 @@ export function RecoveryScreen({
     try {
       const next = await beginRecovery(owner, threshold, shareCount);
       onStore({ ...store, pending: next });
-      toast('Permintaan pemulihan terbuka. Timelock berjalan.', 'ok');
+      toast('Permintaan terbuka. Bacakan kode tiket ke guardian.', 'ok');
     } catch (cause) {
       setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
     } finally {
@@ -203,9 +258,20 @@ export function RecoveryScreen({
         </div>
       )}
 
+      {stale && (
+        <div className="banner banner-warn">
+          <div>
+            <strong>Permintaan ini sudah tidak berlaku.</strong> Dibatalkan atau melewati batas waktu eksekusi.
+          </div>
+          <button className="btn btn-small btn-primary" onClick={startOver}>
+            Mulai ulang
+          </button>
+        </div>
+      )}
+
       <Card
         title="Permintaan pemulihan"
-        subtitle="Dua fase: permintaan terbuka untuk siapa saja, eksekusi hanya dengan tanda tangan recovery key."
+        subtitle="Dua fase: permintaan terbuka untuk siapa saja, share hanya keluar setelah k guardian menyetujui tiket perangkat ini, eksekusi butuh tanda tangan recovery key."
         action={
           isPending ? (
             ready ? (
@@ -291,7 +357,7 @@ export function RecoveryScreen({
             <div className="actions">
               {confirmCancel ? (
                 <div className="confirm">
-                  <span>Batalkan dengan kunci lama?</span>
+                  <span>Batalkan dengan auth key di perangkat ini?</span>
                   <button className="btn btn-small btn-danger" onClick={cancel} disabled={busy !== null}>
                     {busy === 'cancel' ? 'Membatalkan…' : 'Ya, batalkan'}
                   </button>
@@ -318,14 +384,36 @@ export function RecoveryScreen({
         <div className="grid two">
           <Card
             title="Kumpulkan share"
-            subtitle={`Jaringan memilih ${owner.threshold} guardian secara acak dan membungkus ulang share-nya ke kunci transport perangkat ini.`}
-            action={<span className="pill">{owner.threshold} share</span>}
+            subtitle={`Bacakan kode ini ke guardian lewat jalur lain (telepon, tatap muka). Setelah ${owner.threshold} guardian menyetujui, jaringan memilih ${owner.threshold} di antaranya secara acak dan membungkus ulang share-nya ke kunci transport perangkat ini.`}
+            action={
+              approved ? (
+                <Pill tone="ok">disetujui</Pill>
+              ) : (
+                <Pill tone="warn">
+                  {ticket?.approvals.length ?? 0}/{owner.threshold} guardian
+                </Pill>
+              )
+            }
           >
+            {pending?.ticketCode ? (
+              <div className="did-block">
+                <span className="label">Kode verifikasi tiket</span>
+                <span className="mono metric-value">{pending.ticketCode}</span>
+              </div>
+            ) : (
+              <div className="actions">
+                <button className="btn btn-small btn-primary" onClick={makeTicket} disabled={busy !== null}>
+                  Buat tiket share
+                </button>
+              </div>
+            )}
             <div className="grid three">
               <div className="metric">
-                <span className="metric-label">Guardian diminta</span>
-                <span className="metric-value">{owner.threshold}</span>
-                <span className="metric-note">dipilih acak oleh jaringan</span>
+                <span className="metric-label">Persetujuan</span>
+                <span className="metric-value">
+                  {ticket?.approvals.length ?? 0}/{owner.threshold}
+                </span>
+                <span className="metric-note">{ticket?.approvals.join(', ') || 'menunggu guardian'}</span>
               </div>
               <div className="metric">
                 <span className="metric-label">Envelope</span>
@@ -339,10 +427,17 @@ export function RecoveryScreen({
               </div>
             </div>
             <div className="actions">
-              <button className="btn btn-primary" onClick={execute} disabled={!ready || busy !== null}>
-                {busy === 'execute' ? 'Memulihkan…' : 'Minta share, rekonstruksi & pulihkan'}
+              <button
+                className="btn btn-primary"
+                onClick={execute}
+                disabled={!ready || !approved || stale || busy !== null}
+              >
+                {busy === 'execute' ? 'Memulihkan…' : 'Ambil share, rekonstruksi & pulihkan'}
               </button>
               {!ready && <span className="hint">Tombol aktif setelah timelock selesai.</span>}
+              {ready && !approved && (
+                <span className="hint">Menunggu {owner.threshold} guardian menyetujui tiket.</span>
+              )}
             </div>
             {step && <StepList steps={STEPS} current={step} errorAt={error ? step : null} />}
           </Card>
