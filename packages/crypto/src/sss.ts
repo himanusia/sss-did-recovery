@@ -83,6 +83,27 @@ export function fromHex(hex: string): Uint8Array {
   return out;
 }
 
+/** Uniform integer in [0, bound) from the CSPRNG (rejection sampling, no modulo bias). */
+export function randomInt(bound: number): number {
+  if (!Number.isInteger(bound) || bound <= 0 || bound > 2 ** 32) throw new Error('invalid bound');
+  const limit = 2 ** 32 - (2 ** 32 % bound);
+  const buffer = new Uint32Array(1);
+  for (;;) {
+    globalThis.crypto.getRandomValues(buffer);
+    if (buffer[0] < limit) return buffer[0] % bound;
+  }
+}
+
+/** Fisher-Yates shuffle driven by the CSPRNG; returns a new array. */
+export function secureShuffle<T>(items: readonly T[]): T[] {
+  const out = items.slice();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 /** Uniform non-zero scalar below the group order. */
 export function randomScalar(): bigint {
   for (;;) {
