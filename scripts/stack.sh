@@ -75,6 +75,7 @@ deploy() {
     npx hardhat run scripts/deploy.ts --network besu | tail -n 1)"
   address="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).address)' "$out")"
   set_env CONTRACT_ADDRESS "$address"
+  set_env REGISTRY_DEPLOY_BLOCK "$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).deployBlock))' "$out")"
   set_env RECOVERY_DELAY_SECONDS "$DELAY"
   set_env RECOVERY_WINDOW_SECONDS "$WINDOW"
   echo "registry deployed at $address (timelock ${DELAY}s, window ${WINDOW}s)"
