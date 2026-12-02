@@ -56,3 +56,13 @@ class Settings:
     relay_quota_per_hour: int = field(
         default_factory=lambda: _positive_int("RELAY_QUOTA_PER_HOUR", 30)
     )
+    # 32-byte hex key that seals guardian X25519 private keys at rest, so a
+    # database dump alone opens no share. Required; scripts/stack.sh generates one.
+    guardian_master_key: str | None = field(
+        default_factory=lambda: os.environ.get("GUARDIAN_MASTER_KEY") or None
+    )
+    # Bearer secret for the guardian console (approving share tickets). When
+    # unset the API generates one at boot and prints it once.
+    guardian_console_token: str | None = field(
+        default_factory=lambda: os.environ.get("GUARDIAN_CONSOLE_TOKEN") or None
+    )

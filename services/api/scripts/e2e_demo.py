@@ -23,10 +23,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from demo_client import client as demo  # noqa: E402
 from demo_client.client import _full_typed_data, _proof  # noqa: E402
-from demo_client.merkle import verify_proof  # noqa: E402
+from demo_client.merkle import verify_share  # noqa: E402
 from demo_client.sss import combine_shares  # noqa: E402
 
 API = os.environ.get("API_URL", "http://127.0.0.1:8788")
+GUARDIAN_TOKEN = os.environ.get("GUARDIAN_CONSOLE_TOKEN", "")
 PASS, FAIL = "\033[32m✓\033[0m", "\033[31m✗\033[0m"
 failures = 0
 
@@ -135,19 +136,25 @@ async def main() -> int:
         still_old = (await http.get(f"/api/did/{identity.did}")).json()["document"]
         check(still_old["authKey"].lower() == identity.auth_address.lower(), "permintaan terbuka, dokumen belum berubah")
 
-        step("07", "Kumpulkan k share dan rekonstruksi di perangkat")
+        step("07", "Tiket share: persetujuan guardian, lalu rekonstruksi di perangkat")
         prepared = (await http.post("/api/recovery/prepare", json={"did": identity.did})).json()
-        transport_private, transport_public = demo.generate_keypair()
-        bundle = (
-            await http.post(
-                "/api/recovery/shares",
-                json={
-                    "did": identity.did,
-                    "transportPublicKey": "0x" + transport_public.hex(),
-                    "count": 3,
-                },
-            )
-        ).json()
+        request_id = prepared["request"]["requestId"]
+
+        # A stranger opens their own ticket on the same request: without
+        # guardian approval it yields nothing.
+        _stranger_private, stranger_ticket = await demo.open_ticket(http, identity.did, request_id)
+        stolen = await http.post(f"/api/recovery/tickets/{stranger_ticket['ticketId']}/shares")
+        check(stolen.status_code == 403, "tiket tanpa persetujuan guardian tidak mendapat share (403)")
+
+        transport_private, ticket = await demo.open_ticket(http, identity.did, request_id)
+        print(f"   kode verifikasi            {ticket['code']} (dibacakan pemilik ke guardian)")
+        if not GUARDIAN_TOKEN:
+            print("   GUARDIAN_CONSOLE_TOKEN tidak di-set; tidak bisa menyetujui tiket")
+            return 1
+        await demo.approve_ticket(http, ticket, GUARDIAN_TOKEN, 3)
+        released = await http.post(f"/api/recovery/tickets/{ticket['ticketId']}/shares")
+        check(released.status_code == 200, "3 guardian menyetujui, share dibungkus ke kunci transport")
+        bundle = released.json()
         reconstructed = []
         for share in bundle["shares"]:
             payload = json.loads(
@@ -155,8 +162,12 @@ async def main() -> int:
                     bytes.fromhex(share["ciphertext"][2:]), transport_private
                 )
             )
-            check(verify_proof(_proof(payload), prepared["document"]["shareRoot"]), f"share {share['label']} lolos verifikasi Merkle")
-            reconstructed.append(demo.envelope_share(payload))
+            piece = demo.envelope_share(payload)
+            check(
+                verify_share(piece, _proof(payload), prepared["document"]["shareRoot"]),
+                f"share {share['label']} lolos verifikasi Merkle",
+            )
+            reconstructed.append(piece)
 
         secret = combine_shares(reconstructed)
         check(demo.recovery_address(secret) == prepared["document"]["recoveryKey"], "secret direkonstruksi cocok recovery key on-chain")
@@ -210,6 +221,8 @@ async def main() -> int:
             "/api/auth/verify", json={"challengeId": challenge_new["challengeId"], "signature": new_signature}
         )
         check(new_attempt.status_code == 200, "kunci baru diterima di aplikasi yang sama")
+        stale = await http.get("/api/auth/session", headers={"Authorization": f"Bearer {sessions['klinik']['token']}"})
+        check(stale.status_code == 401, "sesi lama dari kunci yang hilang ikut dicabut (401)")
 
         step("10", "Audit trail on-chain")
         events = (await http.get(f"/api/audit/{identity.did}")).json()["events"]

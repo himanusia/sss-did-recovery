@@ -15,7 +15,8 @@ from eth_account import Account
 from eth_account.messages import encode_defunct, encode_typed_data
 from eth_utils import keccak
 
-from .merkle import build_proof, envelope, envelope_share, share_root, verify_proof
+from .merkle import build_proof, envelope, envelope_share, share_root, verify_share
+from app.deposit import deposit_message
 from app.sealing import generate_keypair, open_sealed, seal
 from .sss import Share, combine_shares, random_scalar, recovery_address, split_secret
 
@@ -151,7 +152,7 @@ async def register_identity(
     envelopes = seal_local_shares(shares, guardians, root)
     deposited = await client.post(
         "/api/shares/deposit",
-        json={"did": did, "shareRoot": root, "envelopes": envelopes},
+        json=await signed_deposit(client, account.key.hex(), did, payload["didHash"], root, envelopes),
     )
     deposited.raise_for_status()
     # The device keeps no share set after distribution.
@@ -159,35 +160,67 @@ async def register_identity(
     return identity
 
 
-async def complete_recovery(client, identity: Identity, private_key: str, new_private_key: str) -> dict:
+async def signed_deposit(
+    client, private_key: str, did: str, did_hash_value: str, root: str, envelopes: list[dict]
+) -> dict:
+    """Deposit body signed by the identity's current auth key (EIP-191 text)."""
+    health = (await client.get("/api/health")).json()
+    message = deposit_message(health["chainId"], health["registry"], did_hash_value, root, envelopes)
+    signature = normalize_signature(Account.sign_message(encode_defunct(text=message), private_key=private_key))
+    return {"did": did, "shareRoot": root, "envelopes": envelopes, "signature": signature}
+
+
+async def open_ticket(client, did: str, request_id: str) -> tuple[bytes, dict]:
+    """Device side: bind a fresh transport key to the open request."""
+    transport_private, transport_public = _transport_keypair()
+    response = await client.post(
+        "/api/recovery/tickets",
+        json={"did": did, "requestId": request_id, "transportPublicKey": "0x" + transport_public.hex()},
+    )
+    response.raise_for_status()
+    return transport_private, response.json()
+
+
+async def approve_ticket(client, ticket: dict, token: str, count: int) -> None:
+    """Guardian side: `count` holders approve after checking the code with the owner."""
+    for guardian_id in ticket["holders"][:count]:
+        response = await client.post(
+            f"/api/guardian/tickets/{ticket['ticketId']}/approve",
+            json={"guardianId": guardian_id},
+            headers={"X-Guardian-Token": token},
+        )
+        response.raise_for_status()
+
+
+def open_bundles(bundles: list[dict], transport_private: bytes, root: str) -> list[Share]:
     import json
 
+    shares: list[Share] = []
+    for bundle in bundles:
+        payload = json.loads(open_sealed(bytes.fromhex(bundle["ciphertext"][2:]), transport_private))
+        share = envelope_share(payload)
+        if not verify_share(share, _proof(payload), root):
+            raise RuntimeError(f"share from {bundle['label']} failed Merkle verification")
+        shares.append(share)
+    return shares
+
+
+async def complete_recovery(
+    client, identity: Identity, private_key: str, new_private_key: str, guardian_token: str
+) -> dict:
     prepared = await client.post("/api/recovery/prepare", json={"did": identity.did})
     prepared.raise_for_status()
     body = prepared.json()
-    threshold = body["request"]["threshold"]
+    threshold = body["document"]["threshold"]
 
-    transport_private, transport_public = _transport_keypair()
-    response = await client.post(
-        "/api/recovery/shares",
-        json={
-            "did": identity.did,
-            "transportPublicKey": "0x" + transport_public.hex(),
-            "count": threshold,
-        },
-    )
+    transport_private, ticket = await open_ticket(client, identity.did, body["request"]["requestId"])
+    await approve_ticket(client, ticket, guardian_token, threshold)
+    response = await client.post(f"/api/recovery/tickets/{ticket['ticketId']}/shares")
     response.raise_for_status()
     bundles = response.json()["shares"]
     if len(bundles) < threshold:
         raise RuntimeError(f"network returned {len(bundles)} shares, need {threshold}")
-
-    shares: list[Share] = []
-    for bundle in bundles:
-        plaintext = open_sealed(bytes.fromhex(bundle["ciphertext"][2:]), transport_private)
-        payload = json.loads(plaintext)
-        if not verify_proof(_proof(payload), body["document"]["shareRoot"]):
-            raise RuntimeError(f"share from {bundle['label']} failed Merkle verification")
-        shares.append(envelope_share(payload))
+    shares = open_bundles(bundles, transport_private, body["document"]["shareRoot"])
 
     secret = combine_shares(shares)
     if recovery_address(secret) != body["document"]["recoveryKey"]:

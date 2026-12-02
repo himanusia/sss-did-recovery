@@ -13,6 +13,8 @@ from app.guardians import GuardianService
 from tests.fake_registry import FakeRegistry
 
 DEFAULT_TEST_URL = "postgresql://sss:sss@127.0.0.1:5433/sss_test"
+MASTER_KEY = bytes(range(32))
+CONSOLE_TOKEN = "test-guardian-console-token"
 
 
 def test_database_url() -> str:
@@ -45,7 +47,8 @@ def database():
 def clean(database):
     with database.connection() as conn:
         conn.execute(
-            "TRUNCATE challenges, sessions, guardian_envelopes, share_requests, relay_locks, relay_quota, guardians"
+            "TRUNCATE challenges, sessions, guardian_envelopes, share_ticket_approvals, share_tickets, "
+            "relay_locks, relay_quota, guardians CASCADE"
         )
     yield
 
@@ -57,7 +60,7 @@ def registry() -> FakeRegistry:
 
 @pytest.fixture
 def guardians(database) -> GuardianService:
-    service = GuardianService(database, count=5)
+    service = GuardianService(database, MASTER_KEY, count=5)
     service.seed()
     return service
 
@@ -71,6 +74,8 @@ def settings() -> Settings:
         challenge_ttl_seconds=120,
         session_ttl_seconds=900,
         relay_quota_per_hour=1000,
+        guardian_master_key=MASTER_KEY.hex(),
+        guardian_console_token=CONSOLE_TOKEN,
     )
 
 
