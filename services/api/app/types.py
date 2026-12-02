@@ -119,15 +119,18 @@ class DepositRequest(BaseModel):
     did: str
     shareRoot: str
     envelopes: list[SealedEnvelope] = Field(min_length=2, max_length=255)
+    # EIP-191 signature by the DID's current auth key over deposit_message().
+    signature: str
 
     _did = field_validator("did")(lambda v: _match(v, DID, "must be a did:sss identifier"))
     _root = field_validator("shareRoot")(lambda v: _match(v, BYTES32, "must be a 32-byte hex value"))
+    _sig = field_validator("signature")(lambda v: _match(v, SIGNATURE, "must be a 65-byte signature"))
 
 
-class ShareRequest(BaseModel):
+class TicketRequest(BaseModel):
     did: str
+    requestId: str = Field(pattern=r"^\d+$")
     transportPublicKey: str
-    count: int = Field(ge=2, le=255)
 
     _did = field_validator("did")(lambda v: _match(v, DID, "must be a did:sss identifier"))
 
@@ -138,6 +141,36 @@ class ShareRequest(BaseModel):
             raise ValueError("transportPublicKey must be a 32-byte hex value")
         bytes.fromhex(raw)
         return value
+
+
+class ApproveRequest(BaseModel):
+    guardianId: str = Field(min_length=1, max_length=64)
+
+
+class DidOnly(BaseModel):
+    did: str
+
+    _did = field_validator("did")(lambda v: _match(v, DID, "must be a did:sss identifier"))
+
+
+class RotatePrepare(BaseModel):
+    did: str
+    newAuthKey: str
+
+    _did = field_validator("did")(lambda v: _match(v, DID, "must be a did:sss identifier"))
+    _auth = field_validator("newAuthKey")(lambda v: _match(v, ADDRESS, "must be an Ethereum address"))
+
+
+class RotateRequest(RotatePrepare):
+    signature: str
+
+    _sig = field_validator("signature")(lambda v: _match(v, SIGNATURE, "must be a 65-byte signature"))
+
+
+class DeactivateRequest(DidOnly):
+    signature: str
+
+    _sig = field_validator("signature")(lambda v: _match(v, SIGNATURE, "must be a 65-byte signature"))
 
 
 def _match(value: str, pattern: re.Pattern[str], message: str) -> str:

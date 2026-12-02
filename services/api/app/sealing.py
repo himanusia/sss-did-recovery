@@ -7,11 +7,15 @@ Wire format, versioned so a future scheme can be added without ambiguity:
 The same construction is implemented in the browser (apps/web/src/sealing.ts),
 so a share sealed by the device can only be opened by the guardian it was
 addressed to, and a rewrapped share can only be opened by the recovering device.
-The server moves ciphertext; it never holds a key that opens these boxes.
+The guardian services are co-located with the API in this prototype, so the
+API process does hold the guardian keys while it runs. At rest they are sealed
+with GUARDIAN_MASTER_KEY (see seal_at_rest), so a database dump alone opens no
+share; a compromised API process still could. That is the stated residual risk.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 
 from cryptography.hazmat.primitives import hashes
@@ -56,6 +60,39 @@ def seal(plaintext: bytes, recipient_public: bytes) -> bytes:
     aad = AAD_TAG + ephemeral_public + recipient_public
     ciphertext = ChaCha20Poly1305(key).encrypt(nonce, plaintext, aad)
     return PREFIX + ephemeral_public + nonce + ciphertext
+
+
+VAULT_TAG = b"sss-did/guardian-key/v1"
+CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32
+
+
+def parse_master_key(value: str) -> bytes:
+    raw = bytes.fromhex(value.removeprefix("0x"))
+    if len(raw) != 32:
+        raise ValueError("GUARDIAN_MASTER_KEY must be 32 bytes of hex")
+    return raw
+
+
+def seal_at_rest(private_bytes: bytes, master_key: bytes, guardian_id: str) -> bytes:
+    """Seal a guardian private key for storage; the guardian id is bound as AAD."""
+    nonce = os.urandom(12)
+    return nonce + ChaCha20Poly1305(master_key).encrypt(nonce, private_bytes, VAULT_TAG + guardian_id.encode())
+
+
+def open_at_rest(blob: bytes, master_key: bytes, guardian_id: str) -> bytes:
+    return ChaCha20Poly1305(master_key).decrypt(blob[:12], blob[12:], VAULT_TAG + guardian_id.encode())
+
+
+def ticket_code(did_hash: str, request_id: str, transport_public: bytes) -> str:
+    """40-bit verification code the owner reads to each guardian (XXXX-XXXX).
+
+    Mirrors apps/web/src/sealing.ts ticketCode. 40 bits keeps grinding a
+    transport key that collides with someone else's code out of reach.
+    """
+    material = f"sss-did/ticket/v1|{did_hash.lower()}|{request_id}|{transport_public.hex()}".encode()
+    value = int.from_bytes(hashlib.sha256(material).digest()[:5], "big")
+    chars = [CODE_ALPHABET[(value >> shift) & 31] for shift in range(35, -1, -5)]
+    return "".join(chars[:4]) + "-" + "".join(chars[4:])
 
 
 def open_sealed(blob: bytes, private_bytes: bytes) -> bytes:

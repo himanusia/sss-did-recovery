@@ -5,6 +5,11 @@
         "internalType": "uint64",
         "name": "delay",
         "type": "uint64"
+      },
+      {
+        "internalType": "uint64",
+        "name": "window",
+        "type": "uint64"
       }
     ],
     "stateMutability": "nonpayable",
@@ -13,6 +18,11 @@
   {
     "inputs": [],
     "name": "AlreadyRegistered",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "Inactive",
     "type": "error"
   },
   {
@@ -37,6 +47,11 @@
   },
   {
     "inputs": [],
+    "name": "RecoveryExpired",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "RecoveryPending",
     "type": "error"
   },
@@ -44,6 +59,25 @@
     "inputs": [],
     "name": "TimelockActive",
     "type": "error"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "didHash",
+        "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint32",
+        "name": "version",
+        "type": "uint32"
+      }
+    ],
+    "name": "DIDDeactivated",
+    "type": "event"
   },
   {
     "anonymous": false,
@@ -255,6 +289,43 @@
         "type": "bytes32"
       },
       {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "deactivate",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "didHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "deactivateDigest",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "didHash",
+        "type": "bytes32"
+      },
+      {
         "internalType": "uint256",
         "name": "requestId",
         "type": "uint256"
@@ -381,6 +452,11 @@
           {
             "internalType": "uint64",
             "name": "executeAfter",
+            "type": "uint64"
+          },
+          {
+            "internalType": "uint64",
+            "name": "expiresAt",
             "type": "uint64"
           },
           {
@@ -552,6 +628,19 @@
     "type": "function"
   },
   {
+    "inputs": [],
+    "name": "recoveryWindow",
+    "outputs": [
+      {
+        "internalType": "uint64",
+        "name": "",
+        "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [
       {
         "internalType": "bytes32",
@@ -628,6 +717,53 @@
       }
     ],
     "name": "registerDigest",
+    "outputs": [
+      {
+        "internalType": "bytes32",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "didHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "address",
+        "name": "newAuthKey",
+        "type": "address"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
+      }
+    ],
+    "name": "rotateAuthKey",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "didHash",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "address",
+        "name": "newAuthKey",
+        "type": "address"
+      }
+    ],
+    "name": "rotateDigest",
     "outputs": [
       {
         "internalType": "bytes32",

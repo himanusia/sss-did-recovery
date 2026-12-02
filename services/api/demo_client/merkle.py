@@ -64,6 +64,13 @@ def verify_proof(proof: ShareProof, root: str) -> bool:
     return cursor.hex() == root.removeprefix("0x").lower()
 
 
+def verify_share(share: Share, proof: ShareProof, root: str) -> bool:
+    """Recompute the leaf from the share itself; a genuine proof alone proves nothing."""
+    if proof.index != share.index or commitment_of(share).hex() != proof.leaf.removeprefix("0x").lower():
+        return False
+    return verify_proof(proof, root)
+
+
 def envelope(share: Share, proof: ShareProof, root: str, guardian: str) -> dict:
     return {
         "version": 1,

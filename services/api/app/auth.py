@@ -13,6 +13,7 @@ import time
 
 from eth_account import Account
 from eth_account.messages import encode_typed_data
+from eth_utils import keccak
 
 from .db import Database
 from .errors import HttpError
@@ -179,6 +180,17 @@ class AuthService:
             if row["expires_at"] <= int(self.clock() * 1000):
                 conn.execute("DELETE FROM sessions WHERE token = %s", (token,))
                 raise HttpError(401, "session expired", "session_expired")
+            # A session is only as good as the key that opened it: once the
+            # auth key rotates (recovery or voluntary) or the DID is revoked,
+            # every session minted by the old key dies with it.
+            document = self.adapter.get_document("0x" + keccak(row["did"].lower().encode()).hex())
+            if (
+                document is None
+                or not document["active"]
+                or document["authKey"].lower() != row["auth_key"].lower()
+            ):
+                conn.execute("DELETE FROM sessions WHERE token = %s", (token,))
+                raise HttpError(401, "session revoked: the authentication key changed", "session_revoked")
         return {
             "token": row["token"],
             "did": row["did"],

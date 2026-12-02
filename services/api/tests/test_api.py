@@ -291,3 +291,131 @@ async def test_audit_reads_the_chain_events(http):
 async def test_unknown_did_is_404(http):
     did = demo.new_did()
     assert (await http.get(f"/api/did/{did}")).status_code == 404
+
+
+# ---------------------------------------------------------------- audit fixes
+
+
+async def login(http, identity, private_key, app_id="klinik"):
+    challenge = (await http.post("/api/auth/challenge", json={"did": identity.did, "appId": app_id})).json()
+    signature = demo.normalize_signature(
+        Account.sign_message(
+            encode_typed_data(full_message=_full_typed_data(challenge["typedData"])), private_key
+        ).signature
+    )
+    verified = await http.post(
+        "/api/auth/verify", json={"challengeId": challenge["challengeId"], "signature": signature}
+    )
+    assert verified.status_code == 200, verified.text
+    return verified.json()["session"]["token"]
+
+
+async def rotate(http, identity, signer_key, new_address):
+    prepared = await http.post("/api/identity/rotate/prepare", json={"did": identity.did, "newAuthKey": new_address})
+    assert prepared.status_code == 200, prepared.text
+    signature = demo.normalize_signature(
+        Account.sign_message(encode_defunct(hexstr=prepared.json()["digest"]), signer_key).signature
+    )
+    return await http.post(
+        "/api/identity/rotate", json={"did": identity.did, "newAuthKey": new_address, "signature": signature}
+    )
+
+
+async def test_sessions_die_when_the_auth_key_rotates(http):
+    """Finding 4: a session minted by the old key outlived the rotation."""
+    identity = await register(http)
+    token = await login(http, identity, identity.auth_private_key)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert (await http.get("/api/auth/session", headers=headers)).status_code == 200
+
+    new_account = Account.create()
+    rotated = await rotate(http, identity, identity.auth_private_key, new_account.address)
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["document"]["authKey"].lower() == new_account.address.lower()
+
+    revoked = await http.get("/api/auth/session", headers=headers)
+    assert revoked.status_code == 401
+    assert revoked.json()["code"] == "session_revoked"
+    # the new key logs in normally
+    await login(http, identity, new_account.key)
+
+
+async def test_rotation_signed_by_another_key_is_refused(http):
+    identity = await register(http)
+    stranger = Account.create()
+    refused = await rotate(http, identity, stranger.key, Account.create().address)
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "contract_rejected"
+
+
+async def test_deactivation_needs_the_recovery_key_and_ends_logins(http):
+    identity = await register(http)
+    token = await login(http, identity, identity.auth_private_key)
+    digest = (await http.post("/api/identity/deactivate/prepare", json={"did": identity.did})).json()["digest"]
+
+    by_auth = demo.normalize_signature(Account.sign_message(encode_defunct(hexstr=digest), identity.auth_private_key).signature)
+    refused = await http.post("/api/identity/deactivate", json={"did": identity.did, "signature": by_auth})
+    assert refused.status_code == 400
+
+    recovery_key = identity.recovery_secret.to_bytes(32, "big")
+    by_recovery = demo.normalize_signature(Account.sign_message(encode_defunct(hexstr=digest), recovery_key).signature)
+    done = await http.post("/api/identity/deactivate", json={"did": identity.did, "signature": by_recovery})
+    assert done.status_code == 200, done.text
+    assert done.json()["document"]["active"] is False
+
+    assert (await http.get("/api/auth/session", headers={"Authorization": f"Bearer {token}"})).status_code == 401
+    challenge = await http.post("/api/auth/challenge", json={"did": identity.did, "appId": "klinik"})
+    assert challenge.status_code == 409
+
+
+async def test_an_expired_request_no_longer_blocks_a_new_one(http, registry):
+    """Finding 2: a junk request used to block the owner forever."""
+    identity = await register(http)
+    body = {
+        "did": identity.did,
+        "newAuthKey": Account.create().address,
+        "newRecoveryKey": Account.create().address,
+        "newShareRoot": "0x" + "66" * 32,
+        "threshold": 3,
+        "shareCount": 5,
+    }
+    assert (await http.post("/api/recovery/initiate", json=body)).status_code == 201
+    assert (await http.post("/api/recovery/initiate", json=body)).status_code == 409
+
+    registry.recoveries[identity.did_hash.lower()]["expiresAt"] = int(time.time()) - 1
+    assert (await http.post("/api/recovery/prepare", json={"did": identity.did})).status_code == 404
+    again = await http.post("/api/recovery/initiate", json=body)
+    assert again.status_code == 201, again.text
+    assert again.json()["requestId"] == "2"
+
+
+async def test_the_recovery_key_can_cancel_a_junk_request(http, registry):
+    identity = await register(http)
+    await http.post(
+        "/api/recovery/initiate",
+        json={
+            "did": identity.did,
+            "newAuthKey": Account.create().address,
+            "newRecoveryKey": Account.create().address,
+            "newShareRoot": "0x" + "77" * 32,
+            "threshold": 3,
+            "shareCount": 5,
+        },
+    )
+    prepared = (await http.post("/api/recovery/cancel/prepare", json={"did": identity.did})).json()
+    signature = demo.normalize_signature(
+        Account.sign_message(
+            encode_defunct(hexstr=prepared["digest"]), identity.recovery_secret.to_bytes(32, "big")
+        ).signature
+    )
+    cancelled = await http.post(
+        "/api/recovery/cancel",
+        json={"did": identity.did, "requestId": prepared["requestId"], "signature": signature},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert registry.get_recovery(identity.did_hash)["cancelled"] is True
+
+
+async def test_no_cross_origin_access_by_default(http):
+    response = await http.get("/api/health", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in {key.lower() for key in response.headers}

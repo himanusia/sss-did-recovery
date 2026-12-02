@@ -32,6 +32,7 @@ class RegistryAdapter(Protocol):
     registry_address: str
     relayer_address: str
     recovery_delay: int
+    recovery_window: int
 
     def get_document(self, did_hash: str) -> dict | None: ...
     def get_recovery(self, did_hash: str) -> dict | None: ...
@@ -43,6 +44,10 @@ class RegistryAdapter(Protocol):
     def initiate_recovery(self, params: dict) -> dict: ...
     def execute_recovery(self, did_hash: str, request_id: str, signature: str) -> dict: ...
     def cancel_recovery(self, did_hash: str, request_id: str, signature: str) -> dict: ...
+    def rotate_digest(self, did_hash: str, new_auth_key: str) -> str: ...
+    def deactivate_digest(self, did_hash: str) -> str: ...
+    def rotate_auth_key(self, did_hash: str, new_auth_key: str, signature: str) -> dict: ...
+    def deactivate(self, did_hash: str, signature: str) -> dict: ...
 
 
 class Web3Registry:
@@ -64,6 +69,7 @@ class Web3Registry:
         self.registry_address = Web3.to_checksum_address(contract_address)
         self.relayer_address = self.account.address
         self.recovery_delay = int(self.contract.functions.recoveryDelay().call())
+        self.recovery_window = int(self.contract.functions.recoveryWindow().call())
 
     # ---------------------------------------------------------------- reads
     def get_document(self, did_hash: str) -> dict | None:
@@ -98,8 +104,9 @@ class Web3Registry:
             "shareCount": int(raw[4]),
             "requestedAt": int(raw[5]),
             "executeAfter": int(raw[6]),
-            "executed": bool(raw[7]),
-            "cancelled": bool(raw[8]),
+            "expiresAt": int(raw[7]),
+            "executed": bool(raw[8]),
+            "cancelled": bool(raw[9]),
         }
 
     def get_audit(self, did_hash: str) -> list[dict]:
@@ -143,6 +150,7 @@ class Web3Registry:
             },
         )
         collect("RecoveryCancelled", "recovery-cancelled", lambda a: {"requestId": str(a["requestId"])})
+        collect("DIDDeactivated", "deactivated", lambda a: {"version": int(a["version"])})
         collect(
             "RecoveryExecuted",
             "recovery-executed",
@@ -199,6 +207,12 @@ class Web3Registry:
 
     def cancel_digest(self, did_hash: str, request_id: str) -> str:
         return Web3.to_hex(self.contract.functions.cancelDigest(did_hash, int(request_id)).call())
+
+    def rotate_digest(self, did_hash: str, new_auth_key: str) -> str:
+        return Web3.to_hex(self.contract.functions.rotateDigest(did_hash, _addr(new_auth_key)).call())
+
+    def deactivate_digest(self, did_hash: str) -> str:
+        return Web3.to_hex(self.contract.functions.deactivateDigest(did_hash).call())
 
     # ------------------------------------------------------------ relaying
     def _send(self, fn: Any) -> dict:
@@ -259,4 +273,16 @@ class Web3Registry:
             self.contract.functions.cancelRecovery(
                 did_hash, int(request_id), bytes.fromhex(signature.removeprefix("0x"))
             )
+        )
+
+    def rotate_auth_key(self, did_hash: str, new_auth_key: str, signature: str) -> dict:
+        return self._send(
+            self.contract.functions.rotateAuthKey(
+                did_hash, _addr(new_auth_key), bytes.fromhex(signature.removeprefix("0x"))
+            )
+        )
+
+    def deactivate(self, did_hash: str, signature: str) -> dict:
+        return self._send(
+            self.contract.functions.deactivate(did_hash, bytes.fromhex(signature.removeprefix("0x")))
         )

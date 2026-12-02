@@ -31,14 +31,9 @@ def test_quota_is_per_address(database):
 
 
 async def test_register_returns_429_when_the_budget_is_spent(registry, database, guardians, settings):
-    tight = type(settings)(
-        contract_address=settings.contract_address,
-        rpc_url=settings.rpc_url,
-        database_url=settings.database_url,
-        challenge_ttl_seconds=120,
-        session_ttl_seconds=900,
-        relay_quota_per_hour=1,
-    )
+    from dataclasses import replace
+
+    tight = replace(settings, relay_quota_per_hour=1)
     app = build_app(registry, database, guardians, tight)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(

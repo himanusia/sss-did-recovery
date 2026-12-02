@@ -22,11 +22,12 @@ def _hex32(*parts) -> str:
 
 
 class FakeRegistry:
-    def __init__(self, chain_id: int = 1337, recovery_delay: int = 0) -> None:
+    def __init__(self, chain_id: int = 1337, recovery_delay: int = 0, recovery_window: int = 3600) -> None:
         self.chain_id = chain_id
         self.registry_address = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
         self.relayer_address = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
         self.recovery_delay = recovery_delay
+        self.recovery_window = recovery_window
         self.documents: dict[str, dict] = {}
         self.recoveries: dict[str, dict] = {}
         self.counts: dict[str, int] = {}
@@ -66,6 +67,19 @@ class FakeRegistry:
     def cancel_digest(self, did_hash: str, request_id: str) -> str:
         return _hex32("cancel", did_hash, request_id)
 
+    def rotate_digest(self, did_hash: str, new_auth_key: str) -> str:
+        document = self.documents[did_hash.lower()]
+        return _hex32("rotate", did_hash.lower(), new_auth_key.lower(), document["version"])
+
+    def deactivate_digest(self, did_hash: str) -> str:
+        return _hex32("deactivate", did_hash.lower(), self.documents[did_hash.lower()]["version"])
+
+    def _open(self, key: str) -> dict | None:
+        request = self.recoveries.get(key)
+        if request is None or request["executed"] or request["cancelled"]:
+            return None
+        return request if time.time() <= request["expiresAt"] else None
+
     # ------------------------------------------------------------- writes
     def register(self, params: dict, signature: str) -> dict:
         self.calls.append("register")
@@ -90,6 +104,10 @@ class FakeRegistry:
     def initiate_recovery(self, params: dict) -> dict:
         self.calls.append("initiateRecovery")
         key = params["didHash"].lower()
+        if not self.documents[key]["active"]:
+            raise ContractRevert("NotRegistered")
+        if self._open(key) is not None:
+            raise ContractRevert("RecoveryPending")
         request_id = self.counts.get(key, 0) + 1
         self.counts[key] = request_id
         execute_after = int(time.time()) + self.recovery_delay
@@ -102,6 +120,7 @@ class FakeRegistry:
             "shareCount": params["shareCount"],
             "requestedAt": int(time.time()),
             "executeAfter": execute_after,
+            "expiresAt": execute_after + self.recovery_window,
             "executed": False,
             "cancelled": False,
         }
@@ -113,6 +132,10 @@ class FakeRegistry:
     def execute_recovery(self, did_hash: str, request_id: str, signature: str) -> dict:
         self.calls.append("executeRecovery")
         key = did_hash.lower()
+        if self._open(key) is None:
+            raise ContractRevert("NoPendingRecovery")
+        if time.time() < self.recoveries[key]["executeAfter"]:
+            raise ContractRevert("TimelockActive")
         self._expect(
             self.recovery_digest(did_hash, self.recoveries[key]),
             signature,
@@ -137,7 +160,41 @@ class FakeRegistry:
 
     def cancel_recovery(self, did_hash: str, request_id: str, signature: str) -> dict:
         self.calls.append("cancelRecovery")
-        self._expect(self.cancel_digest(did_hash, request_id), signature, self.documents[did_hash.lower()]["authKey"])
-        self.recoveries[did_hash.lower()]["cancelled"] = True
+        key = did_hash.lower()
+        if self._open(key) is None:
+            raise ContractRevert("NoPendingRecovery")
+        document = self.documents[key]
+        try:
+            self._expect(self.cancel_digest(did_hash, request_id), signature, document["authKey"])
+        except ContractRevert:
+            self._expect(self.cancel_digest(did_hash, request_id), signature, document["recoveryKey"])
+        self.recoveries[key]["cancelled"] = True
         self.events.setdefault(did_hash.lower(), []).append({"type": "recovery-cancelled", "data": {}})
         return {"txHash": "0x" + "12" * 32}
+
+    def rotate_auth_key(self, did_hash: str, new_auth_key: str, signature: str) -> dict:
+        self.calls.append("rotateAuthKey")
+        key = did_hash.lower()
+        document = self.documents[key]
+        if not document["active"]:
+            raise ContractRevert("Inactive")
+        self._expect(self.rotate_digest(did_hash, new_auth_key), signature, document["authKey"])
+        old = document["authKey"]
+        document.update(authKey=new_auth_key, version=document["version"] + 1, updatedAt=int(time.time()))
+        self.events.setdefault(key, []).append(
+            {"type": "key-rotated", "data": {"oldAuthKey": old, "newAuthKey": new_auth_key}}
+        )
+        return {"txHash": "0x" + "34" * 32}
+
+    def deactivate(self, did_hash: str, signature: str) -> dict:
+        self.calls.append("deactivate")
+        key = did_hash.lower()
+        document = self.documents[key]
+        if not document["active"]:
+            raise ContractRevert("Inactive")
+        self._expect(self.deactivate_digest(did_hash), signature, document["recoveryKey"])
+        document.update(active=False, version=document["version"] + 1, updatedAt=int(time.time()))
+        if self._open(key) is not None:
+            self.recoveries[key]["cancelled"] = True
+        self.events.setdefault(key, []).append({"type": "deactivated", "data": {}})
+        return {"txHash": "0x" + "56" * 32}

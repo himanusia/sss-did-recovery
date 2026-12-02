@@ -12,12 +12,30 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DELAY="${RECOVERY_DELAY_SECONDS:-20}"
+WINDOW="${RECOVERY_WINDOW_SECONDS:-600}"
 # Load a previous deployment (if any) so compose interpolation always resolves.
 if [ -f "$ROOT/.env" ]; then set -a; . "$ROOT/.env"; set +a; fi
 RPC="${RPC_URL:-http://127.0.0.1:8545}"
 API="${API_URL:-http://127.0.0.1:8788}"
 
 compose() { docker compose -f "$ROOT/docker-compose.yml" "$@"; }
+
+# Replace (or add) KEY=VALUE in .env without touching the other lines.
+set_env() {
+  local key="$1" value="$2" file="$ROOT/.env"
+  touch "$file"
+  { grep -v "^$key=" "$file" || true; printf '%s=%s\n' "$key" "$value"; } >"$file.tmp"
+  mv "$file.tmp" "$file"
+}
+
+# Guardian secrets live only in .env (gitignored): the master key seals the
+# guardian private keys at rest, the console token gates ticket approvals.
+ensure_secrets() {
+  touch "$ROOT/.env"
+  grep -q '^GUARDIAN_MASTER_KEY=' "$ROOT/.env" || set_env GUARDIAN_MASTER_KEY "$(openssl rand -hex 32)"
+  grep -q '^GUARDIAN_CONSOLE_TOKEN=' "$ROOT/.env" || set_env GUARDIAN_CONSOLE_TOKEN "$(openssl rand -hex 16)"
+  set -a; . "$ROOT/.env"; set +a
+}
 
 rpc_up() {
   curl -sf -m 2 -X POST -H 'content-type: application/json' \
@@ -53,31 +71,36 @@ chain_only() {
 
 deploy() {
   local out address
-  out="$(cd "$ROOT/packages/contracts" && RECOVERY_DELAY_SECONDS="$DELAY" \
+  out="$(cd "$ROOT/packages/contracts" && RECOVERY_DELAY_SECONDS="$DELAY" RECOVERY_WINDOW_SECONDS="$WINDOW" \
     npx hardhat run scripts/deploy.ts --network besu | tail -n 1)"
   address="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).address)' "$out")"
-  printf 'CONTRACT_ADDRESS=%s\nRECOVERY_DELAY_SECONDS=%s\n' "$address" "$DELAY" >"$ROOT/.env"
-  echo "registry deployed at $address (timelock ${DELAY}s)"
+  set_env CONTRACT_ADDRESS "$address"
+  set_env RECOVERY_DELAY_SECONDS "$DELAY"
+  set_env RECOVERY_WINDOW_SECONDS "$WINDOW"
+  echo "registry deployed at $address (timelock ${DELAY}s, window ${WINDOW}s)"
 }
 
 case "${1:-boot}" in
   boot)
+    ensure_secrets
     chain_only
     deploy
     set -a; . "$ROOT/.env"; set +a
     compose up -d --build api web >/dev/null
     wait_api
-    echo "console  http://127.0.0.1:8080"
+    echo "console  http://127.0.0.1:8080  (guardian token: GUARDIAN_CONSOLE_TOKEN in .env)"
     echo "api      $API/api/health"
     ;;
   dev)
+    ensure_secrets
     chain_only
-    [ -f "$ROOT/.env" ] || deploy
+    grep -q '^CONTRACT_ADDRESS=' "$ROOT/.env" || deploy
     set -a; . "$ROOT/.env"; set +a
-    echo "start the API:  (cd services/api && CONTRACT_ADDRESS=$CONTRACT_ADDRESS uv run python -m app.main)"
+    echo "start the API:  (cd services/api && set -a && . ../../.env && set +a && uv run python -m app.main)"
     echo "start the web:  npm run dev:web"
     ;;
   deploy)
+    ensure_secrets
     wait_rpc
     deploy
     ;;
