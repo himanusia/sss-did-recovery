@@ -333,9 +333,9 @@ export function IdentityScreen({
         </div>
         <p className="footnote">
           Guardian di demo ini adalah layanan yang berjalan bersama API supaya seluruh cerita bisa dijalankan di satu
-          mesin. Kotaknya nyata: tanpa kunci privat guardian isi envelope tidak bisa dibuka, dan kunci itu disimpan
-          terenkripsi, jadi dump database saja tidak membuka share. Proses API yang berjalan memegang kunci guardian;
-          share hanya keluar lewat tiket yang disetujui k guardian.
+          mesin. Kotaknya nyata: tanpa kunci privat guardian isi envelope tidak bisa dibuka, dan setiap kunci itu
+          disegel dengan token milik guardian masing-masing yang tidak disimpan server. Share hanya keluar lewat tiket
+          yang disetujui k guardian, masing-masing dengan tokennya sendiri.
         </p>
       </Card>
 
