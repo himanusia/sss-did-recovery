@@ -4,28 +4,34 @@ The demo co-locates the guardian services with the API so the whole story runs
 on one machine. What that does and does not give:
 
   * each envelope is sealed to a guardian's X25519 key and the API stores only
-    ciphertext; guardian private keys are themselves sealed at rest with
-    GUARDIAN_MASTER_KEY, so a database dump alone exposes no share;
+    ciphertext;
+  * each guardian's private key is sealed under a key derived from *that
+    guardian's* token (plus GUARDIAN_MASTER_KEY as a pepper). The API stores no
+    token, so neither a database dump nor the idle API process can open a box;
   * a share leaves a mailbox only through a *ticket*: the recovering device
-    binds a fresh transport key to an open on-chain recovery request, and at
-    least k guardians must approve that ticket after the owner reads them its
-    verification code out of band. Nobody can pull shares for someone else's
-    DID by calling the API;
-  * the device cannot ask for "the share held by my laptop": the network picks
-    k of the approving guardians at random;
-  * residual risk: the running API process holds the guardian keys (one
-    operator plays every guardian). A production deployment runs each guardian
-    as its own service with its own key.
+    binds a fresh transport key to an open on-chain recovery request and reads
+    its verification code to the guardians out of band. A guardian approves by
+    presenting its own token; in that request the API unseals that guardian's
+    key, rewraps the guardian's share to the ticket's transport key, stores the
+    ciphertext and drops the key;
+  * once k guardians approved, the network releases k of those rewrapped
+    shares, chosen at random. The device cannot ask for a specific guardian.
+
+Residual risk: a compromised API process sees a guardian's key while that
+guardian approves. Production runs each guardian as its own service.
 """
 
 from __future__ import annotations
 
 import secrets
 
+from cryptography.exceptions import InvalidTag
+
 from .db import Database
 from .errors import HttpError
 from .sealing import (
     generate_keypair,
+    guardian_wrap_key,
     open_at_rest,
     open_sealed,
     seal,
@@ -33,15 +39,12 @@ from .sealing import (
     ticket_code,
 )
 
-DEFAULT_LABELS = [
-    "Guardian 1",
-    "Guardian 2",
-    "Guardian 3",
-    "Guardian 4",
-    "Guardian 5",
-    "Guardian 6",
-    "Guardian 7",
-]
+DEFAULT_LABELS = [f"Guardian {index}" for index in range(1, 10)]
+TOKEN_SCHEME = "token"
+
+
+def new_token(guardian_id: str) -> str:
+    return f"{guardian_id}.{secrets.token_urlsafe(32)}"
 
 
 class GuardianService:
@@ -51,52 +54,112 @@ class GuardianService:
         self.count = count
 
     # ------------------------------------------------------------ custody
-    def seed(self) -> None:
+    def provision(self) -> dict[str, str]:
+        """Create missing guardians and give every unprovisioned one a token.
+
+        Returns {guardian_id: token} for the tokens minted now. They are shown
+        once; the database only keeps keys sealed under them.
+        """
+        minted: dict[str, str] = {}
         with self.db.connection() as conn:
-            existing = conn.execute("SELECT count(*) AS n FROM guardians").fetchone()["n"]
-            if existing >= self.count:
-                return
-            for index in range(existing, self.count):
-                guardian_id = f"g{index + 1}"
+            rows = conn.execute(
+                "SELECT id, private_key, private_key_sealed, key_scheme FROM guardians ORDER BY id"
+            ).fetchall()
+            known = {row["id"] for row in rows}
+            for index in range(1, self.count + 1):
+                guardian_id = f"g{index}"
+                if guardian_id in known:
+                    continue
                 private, public = generate_keypair()
+                token = new_token(guardian_id)
                 conn.execute(
                     """
-                    INSERT INTO guardians (id, label, public_key, private_key, private_key_sealed)
-                    VALUES (%s, %s, %s, NULL, %s)
-                    ON CONFLICT (id) DO NOTHING
+                    INSERT INTO guardians (id, label, public_key, private_key, private_key_sealed, key_scheme)
+                    VALUES (%s, %s, %s, NULL, %s, %s)
                     """,
-                    (guardian_id, DEFAULT_LABELS[index], public, seal_at_rest(private, self.master_key, guardian_id)),
+                    (
+                        guardian_id,
+                        DEFAULT_LABELS[index - 1],
+                        public,
+                        seal_at_rest(private, guardian_wrap_key(token, self.master_key, guardian_id), guardian_id),
+                        TOKEN_SCHEME,
+                    ),
                 )
+                minted[guardian_id] = token
+            for row in rows:
+                if row["key_scheme"] == TOKEN_SCHEME:
+                    continue
+                private = (
+                    bytes(row["private_key"])
+                    if row["private_key"] is not None
+                    else open_at_rest(bytes(row["private_key_sealed"]), self.master_key, row["id"])
+                )
+                token = new_token(row["id"])
+                conn.execute(
+                    """
+                    UPDATE guardians
+                    SET private_key = NULL, private_key_sealed = %s, key_scheme = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        seal_at_rest(private, guardian_wrap_key(token, self.master_key, row["id"]), row["id"]),
+                        TOKEN_SCHEME,
+                        row["id"],
+                    ),
+                )
+                minted[row["id"]] = token
+        return minted
 
     def seal_legacy_keys(self) -> int:
-        """Seal guardian keys stored in plaintext by an older build, then erase them."""
+        """Seal plaintext guardian keys left by an older build under the master key
+        until provision() gives them a token; erase the plaintext."""
         with self.db.connection() as conn:
             rows = conn.execute(
                 "SELECT id, private_key FROM guardians WHERE private_key IS NOT NULL"
             ).fetchall()
             for row in rows:
                 conn.execute(
-                    "UPDATE guardians SET private_key_sealed = %s, private_key = NULL WHERE id = %s",
+                    """
+                    UPDATE guardians SET private_key_sealed = %s, private_key = NULL, key_scheme = 'master'
+                    WHERE id = %s
+                    """,
                     (seal_at_rest(bytes(row["private_key"]), self.master_key, row["id"]), row["id"]),
                 )
         return len(rows)
 
-    def _private_key(self, row: dict) -> bytes:
-        return open_at_rest(bytes(row["private_key_sealed"]), self.master_key, row["guardian_id"])
+    def unprovisioned(self) -> list[str]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT id FROM guardians WHERE key_scheme <> %s ORDER BY id", (TOKEN_SCHEME,)
+            ).fetchall()
+        return [row["id"] for row in rows]
+
+    def authenticate(self, token: str) -> tuple[str, bytes]:
+        """Resolve a guardian token to (guardian id, private key). The AEAD tag is the check."""
+        guardian_id, _, secret = (token or "").partition(".")
+        if not guardian_id or not secret:
+            raise HttpError(401, "guardian token required", "guardian_auth")
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT private_key_sealed, key_scheme FROM guardians WHERE id = %s AND active", (guardian_id,)
+            ).fetchone()
+        if row is None or row["key_scheme"] != TOKEN_SCHEME:
+            raise HttpError(401, "unknown or unprovisioned guardian", "guardian_auth")
+        try:
+            key = open_at_rest(
+                bytes(row["private_key_sealed"]),
+                guardian_wrap_key(token, self.master_key, guardian_id),
+                guardian_id,
+            )
+        except InvalidTag as error:
+            raise HttpError(401, "guardian token rejected", "guardian_auth") from error
+        return guardian_id, key
 
     def list_public(self) -> list[dict]:
         with self.db.connection() as conn:
             rows = conn.execute(
                 "SELECT id, label, public_key FROM guardians WHERE active ORDER BY id"
             ).fetchall()
-        if len(rows) < self.count:
-            # Self-heal: a truncated/cleaned database must not leave the
-            # network unable to accept shares until the next restart.
-            self.seed()
-            with self.db.connection() as conn:
-                rows = conn.execute(
-                    "SELECT id, label, public_key FROM guardians WHERE active ORDER BY id"
-                ).fetchall()
         return [
             {"id": row["id"], "label": row["label"], "publicKey": "0x" + row["public_key"].hex()}
             for row in rows
@@ -175,9 +238,9 @@ class GuardianService:
             ).fetchall()
         return {**row, "approvals": [item["guardian_id"] for item in approvals]}
 
-    def open_tickets(self, did_hashes_with_requests: dict[str, str]) -> list[dict]:
-        """Tickets whose (did, request) pair is still open on chain."""
-        if not did_hashes_with_requests:
+    def tickets_for_holder(self, guardian_id: str, open_requests: dict[str, str]) -> list[dict]:
+        """Unreleased tickets on still-open requests for DIDs this guardian holds a share of."""
+        if not open_requests:
             return []
         with self.db.connection() as conn:
             rows = conn.execute(
@@ -185,14 +248,15 @@ class GuardianService:
                 SELECT t.*, coalesce(array_agg(a.guardian_id ORDER BY a.guardian_id)
                                      FILTER (WHERE a.guardian_id IS NOT NULL), '{}') AS approvals
                 FROM share_tickets t
+                JOIN guardian_envelopes e ON e.did_hash = t.did_hash AND e.guardian_id = %s
                 LEFT JOIN share_ticket_approvals a ON a.ticket_id = t.id
-                WHERE t.did_hash = ANY(%s)
+                WHERE t.did_hash = ANY(%s) AND t.released_at IS NULL
                 GROUP BY t.id
                 ORDER BY t.created_at DESC
                 """,
-                (list(did_hashes_with_requests),),
+                (guardian_id, list(open_requests)),
             ).fetchall()
-        return [row for row in rows if did_hashes_with_requests.get(row["did_hash"]) == row["request_id"]]
+        return [row for row in rows if open_requests.get(row["did_hash"]) == row["request_id"]]
 
     def recent_ticket_dids(self, limit: int = 100) -> list[str]:
         with self.db.connection() as conn:
@@ -214,58 +278,52 @@ class GuardianService:
             ).fetchall()
         return [row["guardian_id"] for row in rows]
 
-    def approve(self, ticket_id: str, guardian_id: str) -> list[str]:
+    def approve(self, ticket_id: str, guardian_id: str, private_key: bytes) -> list[str]:
+        """The guardian's own key opens its box and rewraps it to the ticket key, now."""
         ticket = self.ticket(ticket_id)
-        if guardian_id not in self.holders(ticket["did_hash"]):
-            raise HttpError(400, f"{guardian_id} holds no share for this identity", "not_a_holder")
         with self.db.connection() as conn:
+            envelope = conn.execute(
+                "SELECT ciphertext FROM guardian_envelopes WHERE did_hash = %s AND guardian_id = %s",
+                (ticket["did_hash"], guardian_id),
+            ).fetchone()
+            if envelope is None:
+                raise HttpError(400, f"{guardian_id} holds no share for this identity", "not_a_holder")
+            plaintext = open_sealed(bytes(envelope["ciphertext"]), private_key)
+            rewrapped = seal(plaintext, bytes(ticket["transport_public_key"]))
             conn.execute(
                 """
-                INSERT INTO share_ticket_approvals (ticket_id, guardian_id)
-                VALUES (%s, %s) ON CONFLICT DO NOTHING
+                INSERT INTO share_ticket_approvals (ticket_id, guardian_id, rewrapped)
+                VALUES (%s, %s, %s) ON CONFLICT (ticket_id, guardian_id) DO NOTHING
                 """,
-                (ticket_id, guardian_id),
+                (ticket_id, guardian_id, rewrapped),
             )
         return self.ticket(ticket_id)["approvals"]
 
     def release(self, ticket_id: str, threshold: int) -> dict:
-        """Rewrap k shares, chosen at random among the approving guardians, to the ticket's key."""
+        """Hand out k of the already-rewrapped shares, picked at random. No key is needed here."""
         ticket = self.ticket(ticket_id)
-        approved = ticket["approvals"]
-        if len(approved) < threshold:
-            raise HttpError(
-                403,
-                f"{len(approved)} of {threshold} guardians have approved this ticket",
-                "awaiting_approval",
-            )
         with self.db.connection() as conn:
             rows = conn.execute(
                 """
-                SELECT e.guardian_id, e.ciphertext, g.label, g.private_key_sealed
-                FROM guardian_envelopes e
-                JOIN guardians g ON g.id = e.guardian_id
-                WHERE e.did_hash = %s AND g.active AND e.guardian_id = ANY(%s)
+                SELECT a.guardian_id, a.rewrapped, g.label
+                FROM share_ticket_approvals a
+                JOIN guardians g ON g.id = a.guardian_id
+                JOIN guardian_envelopes e ON e.did_hash = %s AND e.guardian_id = a.guardian_id
+                WHERE a.ticket_id = %s AND a.rewrapped IS NOT NULL AND g.active
                 """,
-                (ticket["did_hash"], approved),
+                (ticket["did_hash"], ticket_id),
             ).fetchall()
             if len(rows) < threshold:
                 raise HttpError(
-                    409,
-                    f"only {len(rows)} approving guardians still hold a share, threshold is {threshold}",
-                    "not_enough_shares",
+                    403,
+                    f"{len(rows)} of {threshold} guardians have approved this ticket",
+                    "awaiting_approval",
                 )
             chosen = secrets.SystemRandom().sample(rows, threshold)
-            transport = bytes(ticket["transport_public_key"])
-            wrapped = []
-            for row in chosen:
-                plaintext = open_sealed(bytes(row["ciphertext"]), self._private_key(row))
-                wrapped.append(
-                    {
-                        "guardianId": row["guardian_id"],
-                        "label": row["label"],
-                        "ciphertext": "0x" + seal(plaintext, transport).hex(),
-                    }
-                )
+            wrapped = [
+                {"guardianId": row["guardian_id"], "label": row["label"], "ciphertext": "0x" + bytes(row["rewrapped"]).hex()}
+                for row in chosen
+            ]
             conn.execute(
                 "UPDATE share_tickets SET released_at = now(), released_guardians = %s WHERE id = %s",
                 ([item["guardianId"] for item in wrapped], ticket_id),

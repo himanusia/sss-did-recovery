@@ -3,7 +3,6 @@ the guardian share mailboxes required by the randomised distribution design."""
 
 from __future__ import annotations
 
-import secrets
 import time
 
 from eth_account import Account
@@ -23,7 +22,6 @@ from .errors import ContractRevert, HttpError
 from .guardians import GuardianService, transport_public_of
 from .quota import RelayQuota
 from .types import (
-    ApproveRequest,
     ChallengeRequest,
     DeactivateRequest,
     DepositRequest,
@@ -61,14 +59,10 @@ def build_app(adapter, db: Database, guardians: GuardianService, settings: Setti
             allow_methods=["GET", "POST"],
             allow_headers=["Content-Type", "Authorization", "X-Guardian-Token"],
         )
-    console_token = settings.guardian_console_token
-    if not console_token:
-        raise RuntimeError("guardian_console_token must be configured")
 
-    def require_guardian(request: Request) -> None:
-        supplied = request.headers.get("x-guardian-token", "")
-        if not secrets.compare_digest(supplied.encode(), console_token.encode()):
-            raise HttpError(401, "guardian console token required", "guardian_auth")
+    def guardian_identity(request: Request) -> tuple[str, bytes]:
+        """Each guardian authenticates with its own token; it also unseals its key."""
+        return guardians.authenticate(request.headers.get("x-guardian-token", ""))
 
     quota = RelayQuota(db, settings.relay_quota_per_hour)
 
@@ -203,7 +197,8 @@ def build_app(adapter, db: Database, guardians: GuardianService, settings: Setti
     # ---------------------------------------------------- guardian console
     @app.get("/api/guardian/tickets")
     def guardian_tickets(request: Request) -> dict:
-        require_guardian(request)
+        guardian_id, _key = guardian_identity(request)
+        del _key
         open_requests: dict[str, str] = {}
         thresholds: dict[str, int] = {}
         for did_hash in guardians.recent_ticket_dids():
@@ -218,17 +213,23 @@ def build_app(adapter, db: Database, guardians: GuardianService, settings: Setti
                 "didHash": ticket["did_hash"],
                 "holders": guardians.holders(ticket["did_hash"]),
             }
-            for ticket in guardians.open_tickets(open_requests)
-            if ticket["released_at"] is None
+            for ticket in guardians.tickets_for_holder(guardian_id, open_requests)
         ]
-        return {"tickets": tickets, "guardians": guardians.list_public()}
+        label = next((g["label"] for g in guardians.list_public() if g["id"] == guardian_id), guardian_id)
+        return {"guardian": {"id": guardian_id, "label": label}, "tickets": tickets}
 
     @app.post("/api/guardian/tickets/{ticket_id}/approve")
-    def guardian_approve(ticket_id: str, body: ApproveRequest, request: Request) -> dict:
-        require_guardian(request)
+    def guardian_approve(ticket_id: str, request: Request) -> dict:
         _ticket, document = live_ticket(ticket_id)
-        approvals = guardians.approve(ticket_id, body.guardianId)
-        return {"ticketId": ticket_id, "approvals": approvals, "ready": len(approvals) >= document["threshold"]}
+        guardian_id, key = guardian_identity(request)
+        approvals = guardians.approve(ticket_id, guardian_id, key)
+        del key
+        return {
+            "ticketId": ticket_id,
+            "guardianId": guardian_id,
+            "approvals": approvals,
+            "ready": len(approvals) >= document["threshold"],
+        }
 
     # ---------------------------------------------------------- identity
     @app.post("/api/identity/prepare")

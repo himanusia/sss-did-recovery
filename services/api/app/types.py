@@ -143,10 +143,6 @@ class TicketRequest(BaseModel):
         return value
 
 
-class ApproveRequest(BaseModel):
-    guardianId: str = Field(min_length=1, max_length=64)
-
-
 class DidOnly(BaseModel):
     did: str
 

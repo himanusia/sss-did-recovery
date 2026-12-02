@@ -14,7 +14,6 @@ from tests.fake_registry import FakeRegistry
 
 DEFAULT_TEST_URL = "postgresql://sss:sss@127.0.0.1:5433/sss_test"
 MASTER_KEY = bytes(range(32))
-CONSOLE_TOKEN = "test-guardian-console-token"
 
 
 def test_database_url() -> str:
@@ -61,8 +60,14 @@ def registry() -> FakeRegistry:
 @pytest.fixture
 def guardians(database) -> GuardianService:
     service = GuardianService(database, MASTER_KEY, count=5)
-    service.seed()
+    service.tokens = service.provision()
     return service
+
+
+@pytest.fixture
+def tokens(guardians) -> dict[str, str]:
+    """Each guardian's own credential, as a guardian would hold it."""
+    return guardians.tokens
 
 
 @pytest.fixture
@@ -75,7 +80,6 @@ def settings() -> Settings:
         session_ttl_seconds=900,
         relay_quota_per_hour=1000,
         guardian_master_key=MASTER_KEY.hex(),
-        guardian_console_token=CONSOLE_TOKEN,
     )
 
 

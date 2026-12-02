@@ -181,13 +181,13 @@ async def open_ticket(client, did: str, request_id: str) -> tuple[bytes, dict]:
     return transport_private, response.json()
 
 
-async def approve_ticket(client, ticket: dict, token: str, count: int) -> None:
-    """Guardian side: `count` holders approve after checking the code with the owner."""
-    for guardian_id in ticket["holders"][:count]:
+async def approve_ticket(client, ticket: dict, tokens: dict[str, str], count: int) -> None:
+    """Guardian side: `count` holders approve, each with its own token, after
+    checking the code with the owner."""
+    for guardian_id in [g for g in ticket["holders"] if g in tokens][:count]:
         response = await client.post(
             f"/api/guardian/tickets/{ticket['ticketId']}/approve",
-            json={"guardianId": guardian_id},
-            headers={"X-Guardian-Token": token},
+            headers={"X-Guardian-Token": tokens[guardian_id]},
         )
         response.raise_for_status()
 
@@ -206,7 +206,7 @@ def open_bundles(bundles: list[dict], transport_private: bytes, root: str) -> li
 
 
 async def complete_recovery(
-    client, identity: Identity, private_key: str, new_private_key: str, guardian_token: str
+    client, identity: Identity, private_key: str, new_private_key: str, guardian_tokens: dict[str, str]
 ) -> dict:
     prepared = await client.post("/api/recovery/prepare", json={"did": identity.did})
     prepared.raise_for_status()
@@ -214,7 +214,7 @@ async def complete_recovery(
     threshold = body["document"]["threshold"]
 
     transport_private, ticket = await open_ticket(client, identity.did, body["request"]["requestId"])
-    await approve_ticket(client, ticket, guardian_token, threshold)
+    await approve_ticket(client, ticket, guardian_tokens, threshold)
     response = await client.post(f"/api/recovery/tickets/{ticket['ticketId']}/shares")
     response.raise_for_status()
     bundles = response.json()["shares"]

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import os
-import secrets
-from dataclasses import replace
 
 import uvicorn
 
@@ -20,15 +18,14 @@ def create() -> object:
     settings = Settings()
     if not settings.contract_address:
         raise SystemExit("CONTRACT_ADDRESS is required (deploy with packages/contracts/scripts/deploy.ts)")
+    if not settings.relayer_private_key:
+        raise SystemExit("RELAYER_PRIVATE_KEY is required (scripts/stack.sh generate creates a funded one)")
     if not settings.guardian_master_key:
         raise SystemExit("GUARDIAN_MASTER_KEY is required (32-byte hex; scripts/stack.sh generates one)")
     try:
         master_key = parse_master_key(settings.guardian_master_key)
     except ValueError as error:
         raise SystemExit(str(error)) from error
-    if not settings.guardian_console_token:
-        settings = replace(settings, guardian_console_token=secrets.token_urlsafe(24))
-        print(f"[api] GUARDIAN_CONSOLE_TOKEN not set; generated for this run: {settings.guardian_console_token}")
 
     db = Database(settings.database_url)
     db.open()
@@ -47,7 +44,12 @@ def create() -> object:
     sealed = guardians.seal_legacy_keys()
     if sealed:
         print(f"[api] sealed {sealed} legacy plaintext guardian keys at rest")
-    guardians.seed()
+    waiting = guardians.unprovisioned()
+    if waiting or not guardians.list_public():
+        print(
+            "[api] guardians need tokens: run `python -m app.provision` "
+            f"(scripts/stack.sh does it); waiting: {', '.join(waiting) or 'none created yet'}"
+        )
 
     app = build_app(adapter, db, guardians, settings)
     app.state.db = db

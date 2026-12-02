@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-DEFAULT_RELAYER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 DEFAULT_APPS = "klinik:Portal Klinik,market:Pasar Digital"
 
 
@@ -38,7 +37,7 @@ class Settings:
     rpc_url: str = field(default_factory=lambda: os.environ.get("RPC_URL", "http://127.0.0.1:8545"))
     contract_address: str = field(default_factory=lambda: os.environ.get("CONTRACT_ADDRESS", ""))
     relayer_private_key: str = field(
-        default_factory=lambda: os.environ.get("RELAYER_PRIVATE_KEY", DEFAULT_RELAYER_KEY)
+        default_factory=lambda: os.environ.get("RELAYER_PRIVATE_KEY", "")
     )
     database_url: str = field(
         default_factory=lambda: os.environ.get(
@@ -63,13 +62,8 @@ class Settings:
     relay_quota_per_hour: int = field(
         default_factory=lambda: _positive_int("RELAY_QUOTA_PER_HOUR", 30)
     )
-    # 32-byte hex key that seals guardian X25519 private keys at rest, so a
-    # database dump alone opens no share. Required; scripts/stack.sh generates one.
+    # 32-byte hex pepper mixed into every guardian's key-sealing key (with the
+    # guardian's own token). Required; scripts/stack.sh generates one.
     guardian_master_key: str | None = field(
         default_factory=lambda: os.environ.get("GUARDIAN_MASTER_KEY") or None
-    )
-    # Bearer secret for the guardian console (approving share tickets). When
-    # unset the API generates one at boot and prints it once.
-    guardian_console_token: str | None = field(
-        default_factory=lambda: os.environ.get("GUARDIAN_CONSOLE_TOKEN") or None
     )
