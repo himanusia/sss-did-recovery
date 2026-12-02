@@ -15,12 +15,14 @@ async function main() {
   await registry.waitForDeployment();
 
   const address = await registry.getAddress();
+  const receipt = await registry.deploymentTransaction()?.wait();
   const deployment = {
     network: network.name,
     chainId: Number((await ethers.provider.getNetwork()).chainId),
     address,
     recoveryDelay: delay,
     recoveryWindow: window,
+    deployBlock: receipt?.blockNumber ?? 0,
     deployedAt: new Date().toISOString(),
   };
 

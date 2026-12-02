@@ -40,6 +40,7 @@ def create() -> object:
         rpc_url=settings.rpc_url,
         contract_address=settings.contract_address,
         relayer_private_key=settings.relayer_private_key,
+        deploy_block=settings.registry_deploy_block,
     )
 
     guardians = GuardianService(db, master_key, settings.guardian_count)

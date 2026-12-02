@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any, Protocol
 
+from eth_utils import event_abi_to_log_topic
 from web3 import Web3
 from web3.exceptions import ContractLogicError, Web3Exception
 from web3.middleware import ExtraDataToPOAMiddleware
@@ -20,6 +21,8 @@ from .errors import ContractRevert
 ABI_PATH = Path(__file__).resolve().parent / "did_registry_abi.json"
 ABI = json.loads(ABI_PATH.read_text())
 ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
+# Besu caps eth_getLogs ranges (--rpc-max-logs-range, 5000 by default); stay under it.
+LOG_CHUNK = 4000
 
 
 def _addr(value: str) -> str:
@@ -51,7 +54,9 @@ class RegistryAdapter(Protocol):
 
 
 class Web3Registry:
-    def __init__(self, rpc_url: str, contract_address: str, relayer_private_key: str) -> None:
+    def __init__(
+        self, rpc_url: str, contract_address: str, relayer_private_key: str, deploy_block: int | None = None
+    ) -> None:
         if not Web3.is_address(contract_address):
             raise SystemExit(f"CONTRACT_ADDRESS is not an address: {contract_address!r}")
         self.w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 20}))
@@ -70,6 +75,25 @@ class Web3Registry:
         self.relayer_address = self.account.address
         self.recovery_delay = int(self.contract.functions.recoveryDelay().call())
         self.recovery_window = int(self.contract.functions.recoveryWindow().call())
+        self.deploy_block = deploy_block if deploy_block is not None else self._find_deploy_block()
+
+    def _find_deploy_block(self) -> int:
+        """First block holding the registry's code; audit scans start there, not at 0.
+
+        Needs historical state; a pruned (Bonsai) node may refuse, in which case
+        the scan simply starts at genesis and takes more windows.
+        """
+        try:
+            low, high = 0, self.w3.eth.block_number
+            while low < high:
+                middle = (low + high) // 2
+                if self.w3.eth.get_code(self.registry_address, block_identifier=middle) in (b"", b"0x"):
+                    low = middle + 1
+                else:
+                    high = middle
+            return low
+        except (Web3Exception, ValueError):
+            return 0
 
     # ---------------------------------------------------------------- reads
     def get_document(self, did_hash: str) -> dict | None:
@@ -111,23 +135,12 @@ class Web3Registry:
 
     def get_audit(self, did_hash: str) -> list[dict]:
         events: list[dict] = []
+        handlers: dict[bytes, tuple[Any, str, Any]] = {}
 
         def collect(event_name: str, kind: str, mapper) -> None:
             event = getattr(self.contract.events, event_name)
-            logs = event.get_logs(from_block=0, to_block="latest", argument_filters={"didHash": did_hash})
-            for log in logs:
-                args = log["args"]
-                events.append(
-                    {
-                        "type": kind,
-                        "didHash": Web3.to_hex(args["didHash"]),
-                        "txHash": Web3.to_hex(log["transactionHash"]),
-                        "blockNumber": int(log["blockNumber"]),
-                        "logIndex": int(log["logIndex"]),
-                        "timestamp": None,
-                        "data": mapper(args),
-                    }
-                )
+            abi = next(item for item in ABI if item.get("type") == "event" and item["name"] == event_name)
+            handlers[bytes(event_abi_to_log_topic(abi))] = (event, kind, mapper)
 
         collect(
             "DIDRegistered",
@@ -169,6 +182,36 @@ class Web3Registry:
                 "version": int(a["version"]),
             },
         )
+
+        # One topic-filtered scan for every event type, in windows the node accepts
+        # (from_block=0 in a single call breaks once the chain outgrows the cap).
+        latest = self.w3.eth.block_number
+        for start in range(self.deploy_block, latest + 1, LOG_CHUNK):
+            logs = self.w3.eth.get_logs(
+                {
+                    "address": self.registry_address,
+                    "fromBlock": start,
+                    "toBlock": min(start + LOG_CHUNK - 1, latest),
+                    "topics": [None, did_hash],
+                }
+            )
+            for log in logs:
+                handler = handlers.get(bytes(log["topics"][0]))
+                if handler is None:
+                    continue
+                event, kind, mapper = handler
+                args = event().process_log(log)["args"]
+                events.append(
+                    {
+                        "type": kind,
+                        "didHash": Web3.to_hex(args["didHash"]),
+                        "txHash": Web3.to_hex(log["transactionHash"]),
+                        "blockNumber": int(log["blockNumber"]),
+                        "logIndex": int(log["logIndex"]),
+                        "timestamp": None,
+                        "data": mapper(args),
+                    }
+                )
 
         events.sort(key=lambda e: (e["blockNumber"], e["logIndex"]))
         cache: dict[int, int] = {}

@@ -52,6 +52,13 @@ class Settings:
     session_ttl_seconds: int = field(default_factory=lambda: _positive_int("SESSION_TTL_SECONDS", 900))
     port: int = field(default_factory=lambda: _positive_int("PORT", 8788))
     cors_origin: str | None = field(default_factory=lambda: os.environ.get("CORS_ORIGIN") or None)
+    # Block the registry was deployed in (scripts/stack.sh records it); audit
+    # log scans start here instead of genesis.
+    registry_deploy_block: int | None = field(
+        default_factory=lambda: int(os.environ["REGISTRY_DEPLOY_BLOCK"])
+        if os.environ.get("REGISTRY_DEPLOY_BLOCK")
+        else None
+    )
     guardian_count: int = field(default_factory=lambda: _positive_int("GUARDIAN_COUNT", 5))
     relay_quota_per_hour: int = field(
         default_factory=lambda: _positive_int("RELAY_QUOTA_PER_HOUR", 30)
