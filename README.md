@@ -65,6 +65,13 @@ when idle; <https://s.himanusia.com/wake> resumes it.
 | --- | --- |
 | ![Recovery](docs/screenshots/03-recovery.png) | ![Audit](docs/screenshots/04-audit.png) |
 
+| Guardian console (per-guardian tokens) | Someone else's request, cleared with the recovery key |
+| --- | --- |
+| ![Guardian](docs/screenshots/05-guardian.png) | ![Foreign request](docs/screenshots/06-foreign-request.png) |
+
+Screenshots come from the browser test (`scripts/stack.sh screenshots`), so they always show
+the current build.
+
 ## Quickstart
 
 Requirements: Docker, Node 20+, [uv](https://docs.astral.sh/uv/).
@@ -97,6 +104,8 @@ scripts/stack.sh reset && scripts/stack.sh boot   # wipes chain + database volum
 | `down` / `reset` | stop containers / wipe volumes, generated network, `.env` and guardian tokens |
 | `generate` | new validator keys, relayer key and genesis (after `reset`; `boot` does it on first run) |
 | `provision` | mint tokens for guardians that have none, merged into `.guardian-tokens` |
+| `ui` | browser test of the whole story against the running stack (Playwright, ~2 min) |
+| `screenshots` | the same run, rewriting `docs/screenshots/` |
 
 Running from source instead of Docker:
 
@@ -197,20 +206,29 @@ Off chain (PostgreSQL, `services/api/migrations/`):
 | `share_tickets`, `share_ticket_approvals` | transport key + code per recovery ticket; each approval holds that guardian's share rewrapped to the ticket key |
 | `relay_locks` | one relayer transaction per DID across API instances |
 
-## Measured (local machine, Besu QBFT + PostgreSQL)
+## Measured (local machine, Besu QBFT + PostgreSQL, 2026-12-02)
 
 Client crypto, 500 iterations (`npm run bench -w @sss/crypto`):
 
 | Operation | 2-of-3 | 3-of-5 | 4-of-7 |
 | --- | --- | --- | --- |
-| split | 0.009 ms | 0.009 ms | 0.013 ms |
-| reconstruct (combine) | 0.033 ms | 0.219 ms | 0.424 ms |
-| commitment root | 0.058 ms | 0.093 ms | 0.115 ms |
-| proof verify / share | 0.024 ms | 0.035 ms | 0.035 ms |
+| split | 0.012 ms | 0.017 ms | 0.017 ms |
+| reconstruct (combine) | 0.047 ms | 0.287 ms | 0.548 ms |
+| commitment root | 0.076 ms | 0.116 ms | 0.160 ms |
+| proof verify / share | 0.032 ms | 0.044 ms | 0.045 ms |
 
-On chain: register 123,712 gas · initiateRecovery 144,145 gas · executeRecovery 69,224 gas.
-Login round trip measured in the e2e run: **~30 ms** on the local network (target 3 s,
-excluding chain confirmation — authentication never waits for a transaction).
+Against the running stack (`cd services/api && uv run python scripts/measure.py`):
+
+| Step | Median |
+| --- | --- |
+| login round trip (30 runs, p95 64 ms) | 48 ms |
+| guardian approval (unseal key + rewrap share) | 24 ms |
+| release k shares / reconstruct on device | 26 ms / 1.1 ms |
+| `initiateRecovery` / `executeRecovery`, relayed and confirmed | 1.96 s / 2.06 s |
+
+Gas: register 123,745 · initiateRecovery 142,834 · executeRecovery 69,371 ·
+cancelRecovery 39,616 · rotateAuthKey 44,154. Authentication never waits for a transaction
+(target 3 s); full numbers and method in [`docs/evaluation.md`](docs/evaluation.md#3-experiment-e2--timing).
 
 ## Mapping to the specification
 
