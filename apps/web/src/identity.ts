@@ -51,9 +51,23 @@ export interface PendingRecovery {
   transportPrivateKey?: string;
 }
 
+/**
+ * A recovery request this device did not open (an attacker's, or one from a
+ * lost device). The owner can clear it with the recovery key: guardians release
+ * the shares to a ticket on *that* request, the device rebuilds the recovery
+ * key and signs the cancellation.
+ */
+export interface ForeignClaim {
+  requestId: string;
+  ticketId: string;
+  ticketCode: string;
+  transportPrivateKey: string;
+}
+
 export interface Store {
   identity: IdentityRecord | null;
   pending: PendingRecovery | null;
+  foreign?: ForeignClaim | null;
 }
 
 const STORAGE_KEY = 'sss-did-demo-v2';
@@ -63,11 +77,11 @@ export function loadStore(): Store {
   try {
     localStorage.removeItem(LEGACY_KEY);
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { identity: null, pending: null };
+    if (!raw) return { identity: null, pending: null, foreign: null };
     const parsed = JSON.parse(raw) as Store;
-    return { identity: parsed.identity ?? null, pending: parsed.pending ?? null };
+    return { identity: parsed.identity ?? null, pending: parsed.pending ?? null, foreign: parsed.foreign ?? null };
   } catch {
-    return { identity: null, pending: null };
+    return { identity: null, pending: null, foreign: null };
   }
 }
 
@@ -238,16 +252,80 @@ export async function beginRecovery(
  */
 export async function ensureTicket(identity: IdentityRecord, pending: PendingRecovery): Promise<PendingRecovery> {
   if (pending.ticketId && pending.transportPrivateKey) return pending;
+  return { ...pending, ...(await openTicketFor(identity, pending.requestId)) };
+}
+
+async function openTicketFor(identity: IdentityRecord, requestId: string) {
   const transport = transportKeyPair();
   const opened = await api.openTicket({
     did: identity.did,
-    requestId: pending.requestId,
+    requestId,
     transportPublicKey: hexOf(transport.publicKey),
   });
-  const local = ticketCode(identity.didHash, pending.requestId, transport.publicKey);
+  const local = ticketCode(identity.didHash, requestId, transport.publicKey);
   if (opened.code !== local) throw new Error('kode tiket dari server tidak cocok dengan kunci transport perangkat ini');
-  return { ...pending, ticketId: opened.ticketId, ticketCode: local, transportPrivateKey: hexOf(transport.privateKey) };
+  return { ticketId: opened.ticketId, ticketCode: local, transportPrivateKey: hexOf(transport.privateKey) };
 }
+
+/**
+ * Takes the k shares released to a ticket, opens them with the ticket's
+ * transport key, checks each against the on-chain root and rebuilds the
+ * recovery secret, refusing anything that does not match the on-chain key.
+ */
+async function gatherSecret(ticketId: string, transportPrivateKey: string, document: DIDDocument): Promise<bigint> {
+  const bundle = await api.releaseShares(ticketId);
+  if (bundle.shares.length < document.threshold) {
+    throw new Error(`jaringan hanya mengembalikan ${bundle.shares.length} share dari ${document.threshold} yang dibutuhkan`);
+  }
+  const transportPrivate = fromHex(transportPrivateKey);
+  const shares = bundle.shares.map((share) => {
+    let envelope: { version: number; index: number; value: string; proof: Parameters<typeof verifyShare>[1] };
+    try {
+      envelope = JSON.parse(new TextDecoder().decode(openSealed(share.ciphertext, transportPrivate)));
+    } catch {
+      throw new Error(`share dari ${share.label} tidak bisa dibuka dengan kunci transport ini`);
+    }
+    const piece = { index: envelope.index, value: BigInt(envelope.value) };
+    if (!verifyShare(piece, envelope.proof, document.shareRoot)) {
+      throw new Error(`share dari ${share.label} tidak cocok dengan commitment on-chain`);
+    }
+    return piece;
+  });
+  const secret = combineShares(shares);
+  if (recoveryAddress(secret).toLowerCase() !== document.recoveryKey.toLowerCase()) {
+    throw new Error('rekonstruksi gagal: secret tidak cocok dengan recovery key on-chain');
+  }
+  return secret;
+}
+
+function recoveryWallet(secret: bigint): Wallet {
+  return new Wallet(`0x${secret.toString(16).padStart(64, '0')}`);
+}
+
+/** Opens a ticket on a request this device did not create, so guardians can release shares to it. */
+export async function claimForeignRequest(identity: IdentityRecord, requestId: string): Promise<ForeignClaim> {
+  return { requestId, ...(await openTicketFor(identity, requestId)) };
+}
+
+/** Rebuilds the recovery key from the released shares and cancels the foreign request with it. */
+export async function cancelForeignWithRecoveryKey(identity: IdentityRecord, claim: ForeignClaim): Promise<string> {
+  const prepared = await api.prepareCancel(identity.did);
+  if (prepared.requestId !== claim.requestId) throw new Error('permintaan asing sudah berganti, muat ulang halaman');
+  const { document } = await api.getDid(identity.did);
+  const secret = await gatherSecret(claim.ticketId, claim.transportPrivateKey, document);
+  const signature = await recoveryWallet(secret).signMessage(getBytes(prepared.digest));
+  return (await api.cancelRecovery(identity.did, claim.requestId, signature)).txHash;
+}
+
+/** Cancels the open request (own or foreign) with the auth key still on this device. */
+export async function cancelWithAuthKey(identity: IdentityRecord, requestId: string): Promise<string> {
+  if (!identity.authPrivateKey) throw new Error('kunci autentikasi tidak tersedia di perangkat ini');
+  const prepared = await api.prepareCancel(identity.did);
+  if (prepared.requestId !== requestId) throw new Error('permintaan sudah berganti, muat ulang halaman');
+  const signature = await new Wallet(identity.authPrivateKey).signMessage(getBytes(prepared.digest));
+  return (await api.cancelRecovery(identity.did, requestId, signature)).txHash;
+}
+
 
 export interface RecoveryOutcome {
   document: DIDDocument;
@@ -272,37 +350,13 @@ export async function completeRecovery(
     throw new Error('request pemulihan berubah, muat ulang halaman');
   }
   if (!pending.ticketId || !pending.transportPrivateKey) throw new Error('tiket share belum dibuat');
-  const threshold = prepared.document.threshold;
-  const transportPrivate = fromHex(pending.transportPrivateKey);
-  const bundle = await api.releaseShares(pending.ticketId);
-  if (bundle.shares.length < threshold) {
-    throw new Error(`jaringan hanya mengembalikan ${bundle.shares.length} share dari ${threshold} yang dibutuhkan`);
-  }
 
   onStep('verify');
-  const shares = bundle.shares.map((share) => {
-    let envelope: { version: number; index: number; value: string; proof: Parameters<typeof verifyShare>[1] };
-    try {
-      envelope = JSON.parse(new TextDecoder().decode(openSealed(share.ciphertext, transportPrivate)));
-    } catch {
-      throw new Error(`share dari ${share.label} tidak bisa dibuka dengan kunci transport ini`);
-    }
-    const piece = { index: envelope.index, value: BigInt(envelope.value) };
-    if (!verifyShare(piece, envelope.proof, prepared.document.shareRoot)) {
-      throw new Error(`share dari ${share.label} tidak cocok dengan commitment on-chain`);
-    }
-    return piece;
-  });
-
+  const secret = await gatherSecret(pending.ticketId, pending.transportPrivateKey, prepared.document);
   onStep('reconstruct');
-  const secret = combineShares(shares);
-  if (recoveryAddress(secret).toLowerCase() !== prepared.document.recoveryKey.toLowerCase()) {
-    throw new Error('rekonstruksi gagal: secret tidak cocok dengan recovery key on-chain');
-  }
 
   onStep('signature');
-  const recoveryWallet = new Wallet(`0x${secret.toString(16).padStart(64, '0')}`);
-  const signature = await recoveryWallet.signMessage(getBytes(prepared.digest));
+  const signature = await recoveryWallet(secret).signMessage(getBytes(prepared.digest));
 
   onStep('relay');
   const executed = await api.executeRecovery(identity.did, pending.requestId, signature);
@@ -327,12 +381,7 @@ export async function completeRecovery(
 }
 
 export async function cancelRecovery(identity: IdentityRecord, pending: PendingRecovery): Promise<string> {
-  if (!identity.authPrivateKey) throw new Error('kunci autentikasi tidak tersedia di perangkat ini');
-  const prepared = await api.prepareCancel(identity.did);
-  const wallet = new Wallet(identity.authPrivateKey);
-  const signature = await wallet.signMessage(getBytes(prepared.digest));
-  const result = await api.cancelRecovery(identity.did, pending.requestId, signature);
-  return result.txHash;
+  return cancelWithAuthKey(identity, pending.requestId);
 }
 
 /**

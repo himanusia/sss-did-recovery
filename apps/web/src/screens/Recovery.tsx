@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
-import type { DIDDocument, TicketStatus } from '../api';
+import type { DIDDocument, RecoveryRequest, TicketStatus } from '../api';
 import { api, ApiError } from '../api';
 import type { Store } from '../identity';
 import {
   beginRecovery,
+  cancelForeignWithRecoveryKey,
   cancelRecovery,
+  cancelWithAuthKey,
+  claimForeignRequest,
   completeRecovery,
   ensureTicket,
   type RecoveryOutcome,
@@ -45,6 +48,9 @@ export function RecoveryScreen({
   const [result, setResult] = useState<RecoveryOutcome | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [ticket, setTicket] = useState<TicketStatus | null>(null);
+  const [onChain, setOnChain] = useState<RecoveryRequest | null>(null);
+  const [foreignTicket, setForeignTicket] = useState<TicketStatus | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const [stale, setStale] = useState(false);
   const [, setTick] = useState(0);
 
@@ -53,21 +59,55 @@ export function RecoveryScreen({
     return () => window.clearInterval(timer);
   }, []);
 
+  // Keep the on-chain view fresh: a request someone else opens must show up
+  // without a reload (every tab is mounted once, so a one-shot read goes stale).
   useEffect(() => {
     if (!identity) return;
     let cancelled = false;
-    api
-      .getDid(identity.did)
-      .then((response) => {
-        if (cancelled) return;
-        setDocument(response.document);
-        setDelaySeconds(response.recoveryDelay);
-      })
-      .catch(() => undefined);
+    const did = identity.did;
+    function load() {
+      api
+        .getDid(did)
+        .then((response) => {
+          if (cancelled) return;
+          setDocument(response.document);
+          setDelaySeconds(response.recoveryDelay);
+          setOnChain(response.recovery);
+        })
+        .catch(() => undefined);
+    }
+    load();
+    const timer = window.setInterval(load, 5000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
-  }, [identity?.did, identity?.version, pending?.requestId]);
+  }, [identity?.did, identity?.version, pending?.requestId, refresh]);
+
+  // Approval progress for a ticket on someone else's request.
+  const foreignClaim = store.foreign ?? null;
+  useEffect(() => {
+    if (!foreignClaim?.ticketId) {
+      setForeignTicket(null);
+      return;
+    }
+    let alive = true;
+    const ticketId = foreignClaim.ticketId;
+    async function load() {
+      try {
+        const next = await api.ticketStatus(ticketId);
+        if (alive) setForeignTicket(next);
+      } catch {
+        if (alive) setForeignTicket(null);
+      }
+    }
+    load();
+    const timer = window.setInterval(load, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [foreignClaim?.ticketId]);
 
   // Poll the ticket while guardians approve it. A 410 means the request behind
   // it was cancelled or expired, so the device has to start over.
@@ -110,6 +150,57 @@ export function RecoveryScreen({
   const ready = pending ? pending.executeAfter * 1000 <= Date.now() : false;
   const isPending = Boolean(pending);
   const approved = ticket?.ready ?? false;
+  const nowSeconds = Date.now() / 1000;
+  const foreign =
+    onChain && !onChain.executed && !onChain.cancelled && nowSeconds <= onChain.expiresAt &&
+    onChain.requestId !== pending?.requestId
+      ? onChain
+      : null;
+  const claim = foreign && foreignClaim?.requestId === foreign.requestId ? foreignClaim : null;
+
+  async function cancelForeignByAuth() {
+    if (!foreign) return;
+    setBusy('cancel');
+    setError(null);
+    try {
+      await cancelWithAuthKey(owner, foreign.requestId);
+      toast('Permintaan asing dibatalkan dengan auth key', 'ok');
+      setRefresh((value) => value + 1);
+    } catch (cause) {
+      setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function claimForeign() {
+    if (!foreign) return;
+    setBusy('start');
+    setError(null);
+    try {
+      onStore({ ...store, foreign: await claimForeignRequest(owner, foreign.requestId) });
+    } catch (cause) {
+      setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function cancelForeignByRecovery() {
+    if (!claim) return;
+    setBusy('cancel');
+    setError(null);
+    try {
+      await cancelForeignWithRecoveryKey(owner, claim);
+      onStore({ ...store, foreign: null });
+      toast('Permintaan asing dibatalkan dengan recovery key. Sekarang mulai permintaan sendiri.', 'ok');
+      setRefresh((value) => value + 1);
+    } catch (cause) {
+      setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function makeTicket() {
     if (!pending) return;
@@ -252,10 +343,63 @@ export function RecoveryScreen({
       {!owner.authPrivateKey && !isPending && (
         <div className="banner banner-warn">
           <div>
-            <strong>Perangkat hilang.</strong> Mulai permintaan pemulihan, lalu jaringan akan mengirim {owner.threshold}{' '}
-            share terenkripsi ke perangkat ini.
+            <strong>Perangkat hilang.</strong> Mulai permintaan pemulihan, bacakan kode tiketnya ke guardian, dan setelah{' '}
+            {owner.threshold} guardian menyetujui, share terenkripsi dikirim ke perangkat ini.
           </div>
         </div>
+      )}
+
+      {foreign && (
+        <Card
+          title="Ada permintaan pemulihan yang bukan dari perangkat ini"
+          subtitle="Selama permintaan ini terbuka, permintaan baru ditolak. Siapa pun bisa membukanya, tapi hanya recovery key yang bisa mengeksekusinya."
+          action={<Pill tone="danger">request #{foreign.requestId}</Pill>}
+        >
+          <div className="kv-grid">
+            <KeyValue label="Auth key yang diminta">
+              <Hash value={foreign.newAuthKey} head={10} tail={6} />
+            </KeyValue>
+            <KeyValue label="Kedaluwarsa">
+              <span className="mono">{new Date(foreign.expiresAt * 1000).toLocaleString('id-ID')}</span>
+            </KeyValue>
+          </div>
+          {owner.authPrivateKey ? (
+            <div className="actions">
+              <button className="btn btn-danger" onClick={cancelForeignByAuth} disabled={busy !== null}>
+                {busy === 'cancel' ? 'Membatalkan…' : 'Batalkan dengan auth key perangkat ini'}
+              </button>
+            </div>
+          ) : claim ? (
+            <>
+              <div className="did-block">
+                <span className="label">Kode verifikasi tiket (bacakan ke guardian)</span>
+                <span className="mono metric-value">{claim.ticketCode}</span>
+              </div>
+              <p className="muted">
+                Persetujuan {foreignTicket?.approvals.length ?? 0}/{owner.threshold}
+                {foreignTicket?.approvals.length ? ` · ${foreignTicket.approvals.join(', ')}` : ''}
+              </p>
+              <div className="actions">
+                <button
+                  className="btn btn-danger"
+                  onClick={cancelForeignByRecovery}
+                  disabled={!foreignTicket?.ready || busy !== null}
+                >
+                  {busy === 'cancel' ? 'Membatalkan…' : 'Rekonstruksi recovery key & batalkan'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="actions">
+              <button className="btn btn-primary" onClick={claimForeign} disabled={busy !== null}>
+                Batalkan lewat guardian (recovery key)
+              </button>
+              <span className="hint">
+                Atau tunggu sampai kedaluwarsa, setelah itu permintaan baru bisa dibuka.
+              </span>
+            </div>
+          )}
+        </Card>
       )}
 
       {stale && (
@@ -326,9 +470,10 @@ export function RecoveryScreen({
               {delaySeconds !== null ? ` ${delaySeconds} detik` : ''} — jendela pembatalan untuk kunci lama.
             </p>
             <div className="actions">
-              <button className="btn btn-primary" onClick={start} disabled={busy !== null}>
+              <button className="btn btn-primary" onClick={start} disabled={busy !== null || Boolean(foreign)}>
                 {busy === 'start' ? 'Membuka permintaan…' : 'Mulai permintaan pemulihan'}
               </button>
+              {foreign && <span className="hint">Selesaikan permintaan asing di atas dulu.</span>}
             </div>
           </>
         ) : (

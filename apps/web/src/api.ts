@@ -177,14 +177,15 @@ export const api = {
       { method: 'POST' },
     ),
 
+  /** Each guardian signs in with its own token; it only sees tickets for DIDs it holds a share of. */
   guardianTickets: (token: string) =>
-    call<{ tickets: GuardianTicket[]; guardians: GuardianInfo[] }>('/api/guardian/tickets', {
+    call<{ guardian: { id: string; label: string }; tickets: GuardianTicket[] }>('/api/guardian/tickets', {
       headers: { 'X-Guardian-Token': token },
     }),
-  guardianApprove: (token: string, ticketId: string, guardianId: string) =>
-    call<{ ticketId: string; approvals: string[]; ready: boolean }>(
+  guardianApprove: (token: string, ticketId: string) =>
+    call<{ ticketId: string; guardianId: string; approvals: string[]; ready: boolean }>(
       `/api/guardian/tickets/${encodeURIComponent(ticketId)}/approve`,
-      { method: 'POST', headers: { 'X-Guardian-Token': token }, body: JSON.stringify({ guardianId }) },
+      { method: 'POST', headers: { 'X-Guardian-Token': token } },
     ),
 
   prepareRotate: (did: string, newAuthKey: string) =>

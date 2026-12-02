@@ -560,6 +560,12 @@ select:focus-visible,
   transform: none;
 }
 
+/* A disabled primary must not read as the next action. */
+.btn-primary:disabled {
+  filter: saturate(0.15);
+  box-shadow: none;
+}
+
 .link {
   border: 0;
   background: none;
