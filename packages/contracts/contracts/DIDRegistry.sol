@@ -14,11 +14,19 @@ pragma solidity 0.8.24;
  *
  * Recovery is two-phase. Anyone may open a request (the owner may have lost
  * every key), but executing it requires a signature from the recovery key and
- * a timelock window during which the current auth key can cancel. No secret or
- * share value is ever submitted or stored on-chain.
+ * a timelock window during which the current auth key can cancel. A request
+ * that is not executed within `recoveryWindow` after its timelock expires, so
+ * a junk request can never block the owner for good, and the recovery key can
+ * cancel any request at once. No secret or share value is ever submitted or
+ * stored on-chain.
+ *
+ * Signatures are EIP-191 personal messages (`\x19Ethereum Signed Message:\n32`)
+ * over keccak256(abi.encode(TYPEHASH, ..., chainId, registry)). Login challenges
+ * off-chain use EIP-712; these on-chain digests do not.
  */
 contract DIDRegistry {
     uint64 public immutable recoveryDelay;
+    uint64 public immutable recoveryWindow;
 
     struct DIDDocument {
         address authKey;
@@ -40,6 +48,7 @@ contract DIDRegistry {
         uint8 shareCount;
         uint64 requestedAt;
         uint64 executeAfter;
+        uint64 expiresAt;
         bool executed;
         bool cancelled;
     }
@@ -56,6 +65,12 @@ contract DIDRegistry {
     );
     bytes32 private constant CANCEL_TYPEHASH = keccak256(
         "CancelRecovery(bytes32 didHash,uint256 requestId,uint256 chainId,address registry)"
+    );
+    bytes32 private constant ROTATE_TYPEHASH = keccak256(
+        "RotateAuthKey(bytes32 didHash,address newAuthKey,uint32 version,uint256 chainId,address registry)"
+    );
+    bytes32 private constant DEACTIVATE_TYPEHASH = keccak256(
+        "Deactivate(bytes32 didHash,uint32 version,uint256 chainId,address registry)"
     );
     // secp256k1n / 2, rejects malleable signatures.
     uint256 private constant _HALF_ORDER =
@@ -82,6 +97,7 @@ contract DIDRegistry {
         uint64 executeAfter
     );
     event RecoveryCancelled(bytes32 indexed didHash, uint256 indexed requestId);
+    event DIDDeactivated(bytes32 indexed didHash, uint32 version);
     event RecoveryExecuted(
         bytes32 indexed didHash,
         uint256 indexed requestId,
@@ -96,9 +112,13 @@ contract DIDRegistry {
     error RecoveryPending();
     error NoPendingRecovery();
     error TimelockActive();
+    error RecoveryExpired();
+    error Inactive();
 
-    constructor(uint64 delay) {
+    constructor(uint64 delay, uint64 window) {
+        if (window == 0) revert InvalidParameters();
         recoveryDelay = delay;
+        recoveryWindow = window;
     }
 
     function register(
@@ -159,10 +179,7 @@ contract DIDRegistry {
         if (doc.authKey == address(0) || !doc.active) revert NotRegistered();
         _validateKeys(newAuthKey, newRecoveryKey, newShareRoot, threshold, shareCount);
 
-        RecoveryRequest storage pending = _recoveries[didHash];
-        if (pending.requestedAt != 0 && !pending.executed && !pending.cancelled) {
-            revert RecoveryPending();
-        }
+        if (_isOpen(_recoveries[didHash])) revert RecoveryPending();
 
         requestId = ++recoveryRequestCount[didHash];
         uint64 executeAfter = uint64(block.timestamp) + recoveryDelay;
@@ -174,6 +191,7 @@ contract DIDRegistry {
             shareCount: shareCount,
             requestedAt: uint64(block.timestamp),
             executeAfter: executeAfter,
+            expiresAt: executeAfter + recoveryWindow,
             executed: false,
             cancelled: false
         });
@@ -182,22 +200,20 @@ contract DIDRegistry {
     }
 
     /**
-     * @notice Cancels a pending request on behalf of the current auth key.
-     * The auth key signs off-chain so a gasless relayer can submit the
-     * cancellation; msg.sender is not trusted for authority.
+     * @notice Cancels a pending request. Either the current auth key (owner
+     * still has the device) or the recovery key (owner gathered the shares and
+     * wants to clear a junk request now) may sign. msg.sender is not trusted.
      */
     function cancelRecovery(bytes32 didHash, uint256 requestId, bytes calldata signature) external {
         DIDDocument storage doc = _documents[didHash];
         if (doc.authKey == address(0)) revert NotRegistered();
 
         RecoveryRequest storage pending = _recoveries[didHash];
-        if (pending.requestedAt == 0 || pending.executed || pending.cancelled) {
-            revert NoPendingRecovery();
-        }
+        if (!_isOpen(pending)) revert NoPendingRecovery();
         if (requestId != recoveryRequestCount[didHash]) revert InvalidParameters();
 
-        bytes32 digest = cancelDigest(didHash, requestId);
-        if (_recover(digest, signature) != doc.authKey) revert InvalidSignature();
+        address signer = _recover(cancelDigest(didHash, requestId), signature);
+        if (signer != doc.authKey && signer != doc.recoveryKey) revert InvalidSignature();
 
         pending.cancelled = true;
         emit RecoveryCancelled(didHash, requestId);
@@ -217,6 +233,7 @@ contract DIDRegistry {
         }
         if (requestId != recoveryRequestCount[didHash]) revert InvalidParameters();
         if (block.timestamp < pending.executeAfter) revert TimelockActive();
+        if (block.timestamp > pending.expiresAt) revert RecoveryExpired();
 
         bytes32 digest = keccak256(
             abi.encode(
@@ -246,6 +263,45 @@ contract DIDRegistry {
 
         emit RecoveryExecuted(didHash, requestId, pending.newAuthKey, doc.version);
         emit KeyRotated(didHash, oldAuthKey, pending.newAuthKey, doc.version);
+    }
+
+    /**
+     * @notice Voluntary auth-key rotation by the current auth key (new device,
+     * routine hygiene). The recovery key and share set stay as they are, so a
+     * thief holding only the auth key still loses to the recovery flow.
+     */
+    function rotateAuthKey(bytes32 didHash, address newAuthKey, bytes calldata signature) external {
+        DIDDocument storage doc = _documents[didHash];
+        if (doc.authKey == address(0)) revert NotRegistered();
+        if (!doc.active) revert Inactive();
+        if (newAuthKey == address(0) || newAuthKey == doc.authKey || newAuthKey == doc.recoveryKey) {
+            revert InvalidParameters();
+        }
+        if (_recover(rotateDigest(didHash, newAuthKey), signature) != doc.authKey) revert InvalidSignature();
+
+        address oldAuthKey = doc.authKey;
+        doc.authKey = newAuthKey;
+        doc.updatedAt = uint64(block.timestamp);
+        doc.version += 1;
+        emit KeyRotated(didHash, oldAuthKey, newAuthKey, doc.version);
+    }
+
+    /**
+     * @notice Permanently revokes a DID. Signed by the recovery key, not the
+     * auth key: a stolen device must not be able to burn the identity.
+     */
+    function deactivate(bytes32 didHash, bytes calldata signature) external {
+        DIDDocument storage doc = _documents[didHash];
+        if (doc.authKey == address(0)) revert NotRegistered();
+        if (!doc.active) revert Inactive();
+        if (_recover(deactivateDigest(didHash), signature) != doc.recoveryKey) revert InvalidSignature();
+
+        doc.active = false;
+        doc.updatedAt = uint64(block.timestamp);
+        doc.version += 1;
+        RecoveryRequest storage pending = _recoveries[didHash];
+        if (_isOpen(pending)) pending.cancelled = true;
+        emit DIDDeactivated(didHash, doc.version);
     }
 
     function getDocument(bytes32 didHash) external view returns (DIDDocument memory) {
@@ -281,6 +337,33 @@ contract DIDRegistry {
                     newShareRoot,
                     threshold,
                     shareCount,
+                    block.chainid,
+                    address(this)
+                )
+            );
+    }
+
+    function rotateDigest(bytes32 didHash, address newAuthKey) public view returns (bytes32) {
+        return
+            keccak256(
+                abi.encode(
+                    ROTATE_TYPEHASH,
+                    didHash,
+                    newAuthKey,
+                    _documents[didHash].version,
+                    block.chainid,
+                    address(this)
+                )
+            );
+    }
+
+    function deactivateDigest(bytes32 didHash) public view returns (bytes32) {
+        return
+            keccak256(
+                abi.encode(
+                    DEACTIVATE_TYPEHASH,
+                    didHash,
+                    _documents[didHash].version,
                     block.chainid,
                     address(this)
                 )
@@ -328,7 +411,17 @@ contract DIDRegistry {
         if (authKey == address(0) || recoveryKey == address(0)) revert InvalidParameters();
         if (authKey == recoveryKey) revert InvalidParameters();
         if (shareRoot == bytes32(0)) revert InvalidParameters();
-        if (threshold < 2 || shareCount < threshold || shareCount > 255) revert InvalidParameters();
+        // shareCount is a uint8, so the 255 ceiling is enforced by the type.
+        if (threshold < 2 || shareCount < threshold) revert InvalidParameters();
+    }
+
+    /** A request blocks new ones only while it can still be executed. */
+    function _isOpen(RecoveryRequest storage request) private view returns (bool) {
+        return
+            request.requestedAt != 0 &&
+            !request.executed &&
+            !request.cancelled &&
+            block.timestamp <= request.expiresAt;
     }
 
     function _recover(bytes32 digest, bytes calldata signature) private pure returns (address) {
