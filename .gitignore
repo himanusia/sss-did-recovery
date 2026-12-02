@@ -4,6 +4,9 @@ build/
 coverage/
 .env
 .env.local
+# machine-local secrets: validator keys, genesis, guardian tokens
+infra/besu/networkFiles/
+.guardian-tokens
 *.log
 .DS_Store
 packages/contracts/artifacts/
