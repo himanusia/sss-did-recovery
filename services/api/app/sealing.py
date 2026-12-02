@@ -7,10 +7,10 @@ Wire format, versioned so a future scheme can be added without ambiguity:
 The same construction is implemented in the browser (apps/web/src/sealing.ts),
 so a share sealed by the device can only be opened by the guardian it was
 addressed to, and a rewrapped share can only be opened by the recovering device.
-The guardian services are co-located with the API in this prototype, so the
-API process does hold the guardian keys while it runs. At rest they are sealed
-with GUARDIAN_MASTER_KEY (see seal_at_rest), so a database dump alone opens no
-share; a compromised API process still could. That is the stated residual risk.
+Guardian private keys are sealed at rest under a key derived from that
+guardian's own token plus GUARDIAN_MASTER_KEY (guardian_wrap_key). The API never
+stores a token, so it can open a guardian's box only during the request in
+which that guardian presents its token to approve a ticket.
 """
 
 from __future__ import annotations
@@ -71,6 +71,21 @@ def parse_master_key(value: str) -> bytes:
     if len(raw) != 32:
         raise ValueError("GUARDIAN_MASTER_KEY must be 32 bytes of hex")
     return raw
+
+
+GUARDIAN_INFO = b"sss-did/guardian-key/v2|"
+
+
+def guardian_wrap_key(token: str, master_key: bytes, guardian_id: str) -> bytes:
+    """Key that seals one guardian's private key: needs that guardian's token
+    (held only by the guardian) and the deployment master key (a pepper, so a
+    leaked token alone opens nothing either)."""
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=master_key,
+        info=GUARDIAN_INFO + guardian_id.encode(),
+    ).derive(token.encode())
 
 
 def seal_at_rest(private_bytes: bytes, master_key: bytes, guardian_id: str) -> bytes:

@@ -27,7 +27,19 @@ from demo_client.merkle import verify_share  # noqa: E402
 from demo_client.sss import combine_shares  # noqa: E402
 
 API = os.environ.get("API_URL", "http://127.0.0.1:8788")
-GUARDIAN_TOKEN = os.environ.get("GUARDIAN_CONSOLE_TOKEN", "")
+TOKENS_FILE = os.environ.get(
+    "GUARDIAN_TOKENS_FILE",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".guardian-tokens"),
+)
+
+
+def guardian_tokens() -> dict[str, str]:
+    """Each guardian's own credential (scripts/stack.sh provisions them once)."""
+    try:
+        with open(TOKENS_FILE) as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return {}
 PASS, FAIL = "\033[32m✓\033[0m", "\033[31m✗\033[0m"
 failures = 0
 
@@ -148,12 +160,13 @@ async def main() -> int:
 
         transport_private, ticket = await demo.open_ticket(http, identity.did, request_id)
         print(f"   kode verifikasi            {ticket['code']} (dibacakan pemilik ke guardian)")
-        if not GUARDIAN_TOKEN:
-            print("   GUARDIAN_CONSOLE_TOKEN tidak di-set; tidak bisa menyetujui tiket")
+        tokens = guardian_tokens()
+        if len([g for g in ticket["holders"] if g in tokens]) < 3:
+            print(f"   token guardian tidak lengkap di {TOKENS_FILE}; jalankan scripts/stack.sh boot")
             return 1
-        await demo.approve_ticket(http, ticket, GUARDIAN_TOKEN, 3)
+        await demo.approve_ticket(http, ticket, tokens, 3)
         released = await http.post(f"/api/recovery/tickets/{ticket['ticketId']}/shares")
-        check(released.status_code == 200, "3 guardian menyetujui, share dibungkus ke kunci transport")
+        check(released.status_code == 200, "3 guardian menyetujui dengan token masing-masing, share dibungkus ke kunci transport")
         bundle = released.json()
         reconstructed = []
         for share in bundle["shares"]:
