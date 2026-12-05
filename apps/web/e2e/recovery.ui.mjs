@@ -92,10 +92,6 @@ try {
     sessionStorage.clear();
   });
   await page.reload();
-  // the interactive Shamir plot: collect a third share, the curve becomes unique
-  await page.getByRole('button', { name: 'Share 3', exact: true }).click();
-  await page.getByText('3 share terkumpul').waitFor({ timeout: 5000 });
-  expect(true, 'the plot resolves f(0) once k shares are collected');
   await shot('00-start.png');
 
   await page.getByRole('button', { name: /Buat identitas 3-of-5/ }).click();
@@ -104,7 +100,7 @@ try {
   expect(did.startsWith('did:sss:0x'), `identity registered: ${did}`);
   await shot('01-identity.png');
 
-  await tab('Autentikasi');
+  await tab('Aplikasi');
   for (const app of ['Portal Klinik', 'Pasar Digital']) {
     await page.getByRole('button', { name: `Masuk ke ${app}` }).click();
   }
@@ -175,7 +171,7 @@ try {
   expect(true, 'account recovered: shares released, reconstructed on the device, key rotated');
   await shot('03-recovery.png');
 
-  await tab('Audit');
+  await tab('Riwayat');
   await page.getByText('Pemulihan dieksekusi').first().waitFor({ timeout: 30000 });
   const text = await page.locator('main').innerText();
   for (const event of ['DID terdaftar', 'Auth key dirotasi', 'Permintaan pemulihan dibuka', 'Pemulihan dibatalkan', 'Pemulihan dieksekusi']) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Store } from '../identity';
 import { createIdentity, rotateAuthKey, type CreateStep } from '../identity';
 import { api } from '../api';
-import { Box, Flash, Hash, PageHead, Pill, Props, ShamirPlot, StepList, plotCaption, short } from '../components';
+import { Copies, Flash, Hash, PageHead, Pill, Props, Sheet, StepList } from '../components';
 
 const STEPS = [
   { id: 'auth-key', label: 'Buat kunci autentikasi', detail: 'secp256k1, di browser ini' },
@@ -27,7 +27,6 @@ export function IdentityScreen({
 }) {
   const [threshold, setThreshold] = useState(3);
   const [shareCount, setShareCount] = useState(5);
-  const [held, setHeld] = useState<number[]>([2, 4]);
   const [running, setRunning] = useState(false);
   const [currentStep, setCurrentStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,24 +97,17 @@ export function IdentityScreen({
     toast('State demo dihapus dari perangkat ini', 'ok');
   }
 
-  function toggle(x: number) {
-    setHeld((current) => (current.includes(x) ? current.filter((item) => item !== x) : [...current, x]));
-  }
 
   if (!identity) {
-    const shown = held.filter((x) => x <= shareCount);
     return (
       <>
-        <PageHead
-          title="Terbitkan identitas"
-          description="Satu DID untuk semua aplikasi. Kunci login dibuat di browser ini; recovery secret dipecah dengan Shamir dan disegel ke guardian."
-        />
+        <PageHead title="Buat identitas" description="Satu DID untuk semua aplikasi. Kunci tidak pernah keluar dari browser ini." />
         <div className="layout">
           <div className="col">
-            <Box title="Parameter">
+            <Sheet title="Lembar pemulihan">
               <div className="form-row">
                 <label className="field">
-                  <span>Ambang pemulihan (k)</span>
+                  <span>Lembar yang cukup untuk pulih</span>
                   <select
                     name="threshold"
                     value={threshold}
@@ -128,13 +120,13 @@ export function IdentityScreen({
                   >
                     {[2, 3, 4].map((value) => (
                       <option key={value} value={value}>
-                        {value} share
+                        {value} lembar
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="field">
-                  <span>Jumlah guardian (n)</span>
+                  <span>Jumlah guardian</span>
                   <select name="shareCount" value={shareCount} disabled={running} onChange={(event) => setShareCount(Number(event.target.value))}>
                     {[3, 4, 5].map((value) => (
                       <option key={value} value={value} disabled={value < threshold}>
@@ -144,9 +136,10 @@ export function IdentityScreen({
                   </select>
                 </label>
               </div>
+              <Copies n={shareCount} state={() => 'blank'} />
               <p className="note">
-                Setiap share disegel ke kunci publik satu guardian dengan urutan acak. Perangkat ini tidak menyimpan share
-                setelah distribusi, dan kunci privat tidak pernah dikirim ke server.
+                Recovery secret dipecah jadi {shareCount} lembar dan disegel per guardian secara acak. {threshold} lembar mana pun
+                cukup untuk memulihkan akun.
               </p>
               <div className="actions">
                 <button className="btn btn-primary" onClick={handleCreate} disabled={running}>
@@ -154,34 +147,12 @@ export function IdentityScreen({
                 </button>
               </div>
               {error && <p className="error-text">{error}</p>}
-            </Box>
-
-            <Box title="Simulasi ambang" meta={`${threshold}-of-${shareCount}`}>
-              <ShamirPlot n={shareCount} k={threshold} held={shown} onToggle={running ? undefined : toggle} />
-              <p className="note">{plotCaption(threshold, shown.length)} Klik titik untuk mengumpulkan atau melepas share.</p>
-            </Box>
+            </Sheet>
           </div>
-
           <aside className="side">
-            <Box title="Alur penerbitan">
+            <Sheet title="Yang terjadi di browser">
               <StepList steps={STEPS} current={currentStep} errorAt={error ? currentStep : null} />
-            </Box>
-            <Box title="Yang dipisah" flush>
-              <ul className="list">
-                <li>
-                  <strong>Kunci autentikasi</strong>
-                  <span>Menandatangani login; boleh hilang tanpa menghilangkan identitas.</span>
-                </li>
-                <li>
-                  <strong>Recovery secret</strong>
-                  <span>f(0) di kurva; dibuang setelah dipecah.</span>
-                </li>
-                <li>
-                  <strong>Commitment</strong>
-                  <span>Hanya Merkle root share yang disimpan on-chain.</span>
-                </li>
-              </ul>
-            </Box>
+            </Sheet>
           </aside>
         </div>
       </>
@@ -190,12 +161,11 @@ export function IdentityScreen({
 
   const lost = !identity.authPrivateKey;
   const count = distributed ?? identity.shareCount;
-  const guardianIds = Array.from({ length: identity.shareCount }, (_, index) => `g${index + 1}`);
 
   return (
     <>
       <PageHead
-        title="Identitas"
+        title={lost ? 'Kunci hilang dari perangkat ini' : 'Identitas aktif'}
         description={<code translate="no">{identity.did}</code>}
         actions={
           lost ? (
@@ -203,138 +173,84 @@ export function IdentityScreen({
               Buka pemulihan
             </button>
           ) : (
-            <button className="btn" onClick={rotate} disabled={rotating}>
+            <button className="btn btn-primary" onClick={rotate} disabled={rotating}>
               {rotating ? 'Merotasi…' : 'Rotasi auth key'}
             </button>
           )
         }
       />
-
       {lost && (
         <Flash tone="warn">
-          <strong>Perangkat ini kehilangan kunci autentikasi.</strong> Login nonaktif di semua aplikasi sampai{' '}
-          {identity.threshold} dari {identity.shareCount} guardian menyetujui pemulihan.
+          Login nonaktif di semua aplikasi sampai {identity.threshold} dari {identity.shareCount} lembar kembali lewat pemulihan.
         </Flash>
       )}
       {error && <Flash tone="danger">{error}</Flash>}
 
+      <Sheet title="Lembar pemulihan" aside={<span className="muted">{count} tersegel · 0 di perangkat</span>}>
+        <Copies n={identity.shareCount} state={() => (distributed ? 'sealed' : 'waiting')} />
+        <p className="note">
+          Pemetaan lembar ke guardian diacak. {identity.threshold} lembar mana pun cukup untuk memulihkan akun.
+        </p>
+      </Sheet>
+
       <div className="layout">
         <div className="col">
-          <Box title="Dokumen DID" meta="dibaca ulang dari registry" actions={<Pill tone={lost ? 'danger' : 'ok'}>aktif · v{identity.version}</Pill>} flush>
+          <Sheet title="Dokumen DID" aside={<Pill tone={lost ? 'danger' : 'ok'}>aktif · v{identity.version}</Pill>}>
             <Props
               rows={[
-                ['authKey', <Hash value={identity.authAddress} head={12} tail={8} />],
-                ['recoveryKey', <Hash value={identity.recoveryAddress} head={12} tail={8} />],
-                ['shareRoot', <Hash value={identity.shareRoot} head={12} tail={8} />],
-                ['threshold', <code>{identity.threshold}-of-{identity.shareCount}</code>],
-                ['version', <code>{identity.version}</code>],
-                ['didHash', <Hash value={identity.didHash} head={12} tail={8} />],
-                ['registrasi', <Hash value={identity.registerTx} head={12} tail={8} />],
-                ['dibuat', new Date(identity.createdAt).toLocaleString('id-ID')],
+                ['Auth key', <Hash value={identity.authAddress} head={12} tail={8} />],
+                ['Recovery key', <Hash value={identity.recoveryAddress} head={12} tail={8} />],
+                ['Share root', <Hash value={identity.shareRoot} head={12} tail={8} />],
+                ['Ambang', `${identity.threshold} dari ${identity.shareCount} lembar`],
+                ['Transaksi registrasi', <Hash value={identity.registerTx} head={12} tail={8} />],
+                ['Dibuat', new Date(identity.createdAt).toLocaleString('id-ID')],
               ]}
             />
-          </Box>
-
-          <Box title="Distribusi share" meta={`${count} envelope tersegel · 0 di perangkat`} flush>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Guardian</th>
-                  <th>Envelope</th>
-                  <th>Nomor share</th>
-                  <th>Disimpan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {guardianIds.map((id) => (
-                  <tr key={id}>
-                    <td>Guardian {id.slice(1)}</td>
-                    <td>
-                      <Pill tone={distributed ? 'ok' : 'neutral'}>{distributed ? 'tersegel' : 'menunggu'}</Pill>
-                    </td>
-                    <td className="fg-muted">acak, tidak diketahui server</td>
-                    <td className="fg-muted">ciphertext X25519 + ChaCha20-Poly1305</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Box>
-
-          <Box title="Kurva share" meta={`${identity.threshold}-of-${identity.shareCount}`}>
-            <ShamirPlot n={identity.shareCount} k={identity.threshold} held={[]} sealed />
-            <p className="note">Kotak = share tersegel. Titiknya ada di kurva, tapi tidak ada pihak yang bisa membaca nilainya.</p>
-          </Box>
+          </Sheet>
         </div>
-
         <aside className="side">
-          <Box title="Pemegang material" flush>
-            <ul className="list">
-              <li>
-                <span className={`dot ${lost ? 'dot-off' : 'dot-on'}`} />
-                <strong>Kunci autentikasi</strong>
-                <span>{lost ? 'hilang bersama perangkat' : 'di browser ini'}</span>
-              </li>
-              <li>
-                <span className="dot dot-on" />
-                <strong>Recovery secret</strong>
-                <span>tidak disimpan di mana pun</span>
-              </li>
-              <li>
-                <span className={`dot ${distributed ? 'dot-on' : 'dot-off'}`} />
-                <strong>{count} share tersegel</strong>
-                <span>satu per guardian, pemetaan acak</span>
-              </li>
-              <li>
-                <span className="dot dot-on" />
-                <strong>Relayer</strong>
-                <span>bayar gas, tidak memegang kunci</span>
-              </li>
-            </ul>
-          </Box>
-
-          <Box title="Zona berbahaya" className="box-danger" flush>
-            <div className="danger-row">
-              <div>
-                <strong>Simulasikan perangkat hilang</strong>
-                <span>Hapus kunci autentikasi dari browser ini.</span>
-              </div>
+          <Sheet title="Perangkat ini">
+            <p className={lost ? 'device device-off' : 'device device-on'}>
+              {lost ? 'Kunci autentikasi tidak ada.' : 'Kunci autentikasi tersimpan di browser ini.'}
+            </p>
+            <div className="stack-actions">
               {!lost &&
                 (confirmLost ? (
-                  <span className="confirm">
-                    <button className="btn btn-danger-solid btn-sm" onClick={markLost}>
-                      Ya, hilang
-                    </button>
-                    <button className="btn btn-sm" onClick={() => setConfirmLost(false)}>
-                      Batal
-                    </button>
-                  </span>
+                  <div className="confirm">
+                    <span>Hapus kunci dari browser ini?</span>
+                    <div className="actions">
+                      <button className="btn btn-danger" onClick={markLost}>
+                        Ya, hilang
+                      </button>
+                      <button className="btn" onClick={() => setConfirmLost(false)}>
+                        Batal
+                      </button>
+                    </div>
+                  </div>
                 ) : (
-                  <button className="btn btn-danger btn-sm" onClick={() => setConfirmLost(true)}>
+                  <button className="btn" onClick={() => setConfirmLost(true)}>
                     Simulasikan perangkat hilang
                   </button>
                 ))}
-            </div>
-            <div className="danger-row">
-              <div>
-                <strong>Reset demo</strong>
-                <span>Hapus identitas demo dari browser ini.</span>
-              </div>
               {confirmReset ? (
-                <span className="confirm">
-                  <button className="btn btn-danger-solid btn-sm" onClick={reset}>
-                    Hapus
-                  </button>
-                  <button className="btn btn-sm" onClick={() => setConfirmReset(false)}>
-                    Batal
-                  </button>
-                </span>
+                <div className="confirm">
+                  <span>Hapus identitas demo?</span>
+                  <div className="actions">
+                    <button className="btn btn-danger" onClick={reset}>
+                      Hapus
+                    </button>
+                    <button className="btn" onClick={() => setConfirmReset(false)}>
+                      Batal
+                    </button>
+                  </div>
+                </div>
               ) : (
-                <button className="btn btn-danger btn-sm" onClick={() => setConfirmReset(true)}>
+                <button className="btn btn-quiet" onClick={() => setConfirmReset(true)}>
                   Reset demo
                 </button>
               )}
             </div>
-          </Box>
+          </Sheet>
         </aside>
       </div>
     </>
