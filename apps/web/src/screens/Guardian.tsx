@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type GuardianTicket } from '../api';
-import { Hash, Stage } from '../components';
+import { Box, Flash, Hash, PageHead, Pill, Props } from '../components';
 
 const TOKENS_KEY = 'sss-did-guardian-tokens';
 
@@ -114,16 +114,22 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
   const match = typed.length === 9 ? open.filter(({ ticket }) => ticket.code === typed) : [];
 
   return (
-    <div className="screen">
-      <Stage
-        title="Konsol guardian."
-        lead="Guardian memegang satu share yang tersegel. Saat pemilik kehilangan perangkat, ia menelepon dan membacakan kode; guardian menyetujui hanya tiket dengan kode itu."
-        work={
-          <div className="signin" data-ui>
-            <label className="signin-field">
+    <>
+      <PageHead
+        title="Konsol guardian"
+        description="Guardian memegang satu share tersegel. Saat pemilik kehilangan perangkat, ia membacakan kode tiket; guardian menyetujui hanya tiket dengan kode itu."
+      />
+      {error && <Flash tone="danger">{error}</Flash>}
+      <div className="layout layout-side-left">
+        <aside className="side">
+          <Box title="Sesi guardian" meta={`${sessions.length} masuk`}>
+            <label className="field">
               <span>Token guardian</span>
               <input
                 type="password"
+                name="guardianToken"
+                autoComplete="off"
+                spellCheck={false}
                 placeholder="g1.…"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
@@ -132,92 +138,93 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
                 }}
               />
             </label>
-            <button className="app-btn app-btn-main" disabled={!draft.trim()} onClick={signIn}>
-              Masuk
-            </button>
-            <p className="signin-note">
-              Token dibuat sekali lewat <code>scripts/stack.sh provision</code>. Server tidak menyimpannya; tanpa token
-              itu kunci guardian dan share-nya tidak bisa dibuka.
+            <div className="actions">
+              <button className="btn btn-primary btn-sm" disabled={!draft.trim()} onClick={signIn}>
+                Masuk
+              </button>
+            </div>
+            <p className="note">
+              Token dibuat sekali lewat <code>scripts/stack.sh provision</code>. Server tidak menyimpannya; tanpa token itu
+              kunci guardian tidak bisa dibuka.
             </p>
             {sessions.length > 0 && (
-              <div className="signin-sessions">
-                <span>Masuk sebagai</span>
+              <div className="chips">
                 {sessions.map((session) => (
                   <button
                     key={session.id}
                     className="chip"
-                    title="Keluar"
+                    title={`Keluar sebagai ${session.label}`}
                     onClick={() => setSessions((list) => list.filter((item) => item.id !== session.id))}
                   >
-                    {session.label} ✕ {/* taste-skill-ignore: close glyph, also the e2e selector */}
+                    {session.label} ✕
                   </button>
                 ))}
               </div>
             )}
-          </div>
-        }
-      >
-        {error && <p className="error-box">{error}</p>}
-      </Stage>
+          </Box>
+        </aside>
 
-      {sessions.length > 0 && (
-        <section className="typeline">
-          <label className="typeline-label" htmlFor="heard-code">
-            Kode yang dibacakan pemilik · {open.length} tiket terbuka untuk share yang kamu pegang
-          </label>
-          <input
-            id="heard-code"
-            className="typeline-input"
-            data-ui
-            placeholder="XXXX-XXXX"
-            autoComplete="off"
-            spellCheck={false}
-            value={heard}
-            onChange={(event) => setHeard(event.target.value)}
-          />
-          <div className="typeline-answer">
-            {typed.length < 9 && <p className="hint">Ketik sembilan karakter, termasuk tanda hubung. Daftar kode tidak pernah ditampilkan.</p>}
-            {typed.length === 9 && match.length === 0 && (
-              <p className="error-box">
-                Tidak ada tiket dengan kode itu. Jangan setujui apa pun: minta pemilik membacakan ulang kodenya.
-              </p>
+        <div className="col">
+          <Box title="Verifikasi kode dari pemilik" meta={sessions.length ? `${open.length} tiket terbuka untuk share yang dipegang` : undefined}>
+            {sessions.length === 0 ? (
+              <p className="box-empty">Masuk dengan token guardian dulu.</p>
+            ) : (
+              <>
+                <label className="field">
+                  <span>Kode verifikasi</span>
+                  <input
+                    className="code-input"
+                    name="ticketCode"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="XXXX-XXXX"
+                    value={heard}
+                    onChange={(event) => setHeard(event.target.value)}
+                  />
+                </label>
+                <p className="note">Daftar kode tidak pernah ditampilkan; ketik kode yang dibacakan pemilik.</p>
+                {typed.length === 9 && match.length === 0 && (
+                  <p className="error-text">Tidak ada tiket dengan kode itu. Jangan setujui apa pun: minta pemilik membacakan ulang kodenya.</p>
+                )}
+              </>
             )}
-            {match.map(({ ticket, holders }) => (
-              <div className="ticket" data-ui key={ticket.ticketId}>
-                <div className="ticket-head">
-                  <strong>
-                    Tiket {ticket.code} · request #{ticket.requestId}
-                  </strong>
-                  <span className={`ticket-state ${ticket.ready ? 'ticket-ready' : ''}`}>
-                    {ticket.ready ? 'siap' : `${ticket.approvals.length}/${ticket.threshold} setuju`}
-                  </span>
-                </div>
-                <dl className="app-facts">
-                  <dt>DID hash</dt>
-                  <dd><Hash value={ticket.didHash} head={10} tail={6} /></dd>
-                  <dt>dibuat</dt>
-                  <dd>{new Date(ticket.createdAt).toLocaleString('id-ID')}</dd>
-                </dl>
-                <div className="app-actions">
+          </Box>
+
+          {match.map(({ ticket, holders }) => (
+            <Box
+              key={ticket.ticketId}
+              title={`Tiket ${ticket.code} · request #${ticket.requestId}`}
+              actions={ticket.ready ? <Pill tone="ok">siap</Pill> : <Pill tone="warn">{ticket.approvals.length}/{ticket.threshold} setuju</Pill>}
+              flush
+              footer={
+                <div className="actions">
                   {holders.map((session) => {
                     const done = ticket.approvals.includes(session.id);
                     return (
                       <button
                         key={session.id}
-                        className={`app-btn ${done ? 'app-btn-done' : 'app-btn-main'}`}
+                        className={`btn btn-sm ${done ? 'btn-done' : 'btn-primary'}`}
                         disabled={done || busy !== null}
                         onClick={() => approve(session, ticket)}
                       >
-                        {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`} {/* taste-skill-ignore: e2e selector */}
+                        {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`}
                       </button>
                     );
                   })}
                 </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-    </div>
+              }
+            >
+              <Props
+                rows={[
+                  ['DID hash', <Hash value={ticket.didHash} head={12} tail={8} />],
+                  ['dibuat', new Date(ticket.createdAt).toLocaleString('id-ID')],
+                  ['persetujuan', ticket.approvals.length ? ticket.approvals.join(', ') : 'belum ada'],
+                ]}
+              />
+            </Box>
+          ))}
+        </div>
+      </div>
+    </>
   );
 }

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Wallet, getBytes } from 'ethers';
 import { api, ApiError, type Challenge, type Session } from '../api';
 import type { Store } from '../identity';
-import { Empty, Hash, Row, Rows, Stage, short } from '../components';
+import { Box, CheckMark, Empty, Flash, Hash, PageHead, Pill, Props, short } from '../components';
 
 interface AppSession {
   session: Session;
@@ -97,111 +97,121 @@ export function AuthScreen({
 
   if (!identity) {
     return (
-      <Empty title="Belum ada identitas.">
+      <Empty title="Belum ada identitas">
         Terbitkan identitas dulu di tab Identitas. Login memakai DID dan tanda tangan kunci autentikasi, bukan password.
       </Empty>
     );
   }
 
   const lost = !identity.authPrivateKey;
+  const CHECKS = [
+    ['DID terdaftar dan aktif', 'dokumen dibaca dari registry lewat eth_call'],
+    ['Signature cocok dengan auth key aktif', 'ecrecover atas typed data EIP-712'],
+    ['Nonce belum pernah dipakai', 'sekali pakai, kedaluwarsa 120 detik'],
+    ['Domain cocok', 'id aplikasi, chainId, dan alamat registry ada di pesan'],
+    ['Sesi ikut mati saat kunci dirotasi', 'setiap cek sesi membaca ulang dokumen'],
+  ];
 
   return (
-    <div className="screen">
-      <Stage
-        tone={lost ? 'danger' : undefined}
-        title={lost ? 'Login terkunci sampai pemulihan.' : 'Satu DID, dua aplikasi.'}
-        lead={
-          lost
-            ? 'Kunci autentikasi tidak ada di perangkat ini, jadi tidak ada yang bisa menandatangani challenge.'
-            : 'Tiap aplikasi mengirim challenge yang terikat ke namanya sendiri, chain, dan alamat registry. Tanda tangan untuk satu aplikasi ditolak di aplikasi lain.'
-        }
-        work={
-          <div className="apps">
-            {Object.entries(apps).map(([appId, appName]) => {
-              const result = sessions[appId];
-              return (
-                <div key={appId} className={`app app-${appId}`} data-ui>
-                  <div className="app-top">
-                    <span className="app-logo">{appName.split(' ').map((word) => word[0]).join('')}</span>
-                    <span className="app-name">{appName}</span>
-                    <span className="app-id">{appId}</span>
-                  </div>
-                  {result ? (
-                    <div className="app-body">
-                      <p className="app-hello">
-                        Masuk sebagai <strong>{short(identity.did, 12, 4)}</strong>
-                      </p>
-                      <dl className="app-facts">
-                        <dt>waktu login</dt>
-                        <dd>{result.latencyMs} ms</dd>
-                        <dt>auth key</dt>
-                        <dd><Hash value={result.session.authKey} head={8} tail={4} /></dd>
-                        <dt>sesi berakhir</dt>
-                        <dd>
-                          {new Date(result.session.expiresAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-                        </dd>
-                        <dt>sesi dicek</dt>
-                        <dd>{result.checkedAt ? new Date(result.checkedAt).toLocaleTimeString('id-ID') : 'belum'}</dd>
-                      </dl>
-                      <details className="app-details">
-                        <summary>Challenge yang ditandatangani</summary>
-                        <dl className="app-facts">
-                          <dt>app</dt>
-                          <dd>{result.challenge.typedData.message.app}</dd>
-                          <dt>nonce</dt>
-                          <dd>{short(result.challenge.typedData.message.nonce, 10, 6)}</dd>
-                          <dt>signature</dt>
-                          <dd>{short(result.signature, 10, 6)}</dd>
-                        </dl>
-                      </details>
-                      <div className="app-actions">
-                        <button className="app-btn app-btn-main" onClick={() => check(appId)} disabled={busy === appId}>
-                          {busy === appId ? 'Memeriksa…' : 'Cek sesi aktif'}
-                        </button>
-                        <button className="app-btn" onClick={() => login(appId)} disabled={busy === appId}>
-                          Login ulang
-                        </button>
-                        <button className="app-btn" onClick={() => logout(appId)} disabled={busy === appId}>
-                          Keluar
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="app-body">
-                      <p className="app-hello">Masuk tanpa password</p>
-                      <p className="app-note">Perangkat menandatangani challenge EIP-712 sekali pakai dengan kunci DID.</p>
-                      <button
-                        className="app-btn app-btn-main app-btn-wide"
-                        onClick={() => login(appId)}
-                        disabled={lost || busy === appId}
-                      >
-                        {busy === appId ? 'Menandatangani…' : `Masuk ke ${appName}`}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        }
-      >
-        {lost && (
-          <div className="actions">
-            <button className="btn btn-primary" onClick={goRecovery}>
+    <>
+      <PageHead
+        title="Autentikasi lintas platform"
+        description="Satu DID dipakai di dua aplikasi. Tiap challenge terikat ke id aplikasi, chain, dan alamat registry, jadi tanda tangan untuk satu aplikasi ditolak di aplikasi lain."
+      />
+      {lost && (
+        <Flash
+          tone="warn"
+          actions={
+            <button className="btn btn-sm" onClick={goRecovery}>
               Pulihkan akun
             </button>
-          </div>
-        )}
-        {error && <p className="error-box">{error}</p>}
-      </Stage>
+          }
+        >
+          <strong>Kunci autentikasi tidak ada di perangkat ini.</strong> Login tidak mungkin sampai pemulihan selesai.
+        </Flash>
+      )}
+      {error && <Flash tone="danger">{error}</Flash>}
 
-      <Rows title="Yang diperiksa server sebelum sesi terbit">
-        <Row mark="check" name="DID terdaftar dan aktif" note="dokumen dibaca dari registry lewat eth_call" value="resolusi" />
-        <Row mark="check" name="Signature cocok dengan auth key aktif" note="alamat penanda tangan dipulihkan dari tanda tangan" value="ecrecover" />
-        <Row mark="check" name="Nonce belum pernah dipakai" note="dihapus begitu dipakai, kedaluwarsa sendiri" value="120 detik" />
-        <Row mark="check" name="Domain cocok" note="nama aplikasi, chainId, dan alamat registry ada di pesan yang ditandatangani" value="EIP-712" />
-        <Row mark="check" name="Sesi ikut mati saat kunci berganti" note="setiap cek sesi membaca ulang dokumen" value="rotasi" />
-      </Rows>
-    </div>
+      <div className="grid-2">
+        {Object.entries(apps).map(([appId, appName]) => {
+          const result = sessions[appId];
+          return (
+            <Box
+              key={appId}
+              className={`app app-${appId}`}
+              title={
+                <>
+                  <span className="app-logo" aria-hidden="true">
+                    {appName.split(' ').map((word) => word[0]).join('')}
+                  </span>
+                  {appName}
+                </>
+              }
+              meta={<code translate="no">app={appId}</code>}
+              actions={result ? <Pill tone="ok">sesi aktif</Pill> : <Pill>belum login</Pill>}
+              flush
+              footer={
+                result ? (
+                  <div className="actions">
+                    <button className="btn btn-sm" onClick={() => check(appId)} disabled={busy === appId}>
+                      {busy === appId ? 'Memeriksa…' : 'Cek sesi aktif'}
+                    </button>
+                    <button className="btn btn-sm" onClick={() => login(appId)} disabled={busy === appId}>
+                      Login ulang
+                    </button>
+                    <button className="btn btn-sm btn-danger" onClick={() => logout(appId)} disabled={busy === appId}>
+                      Keluar
+                    </button>
+                  </div>
+                ) : (
+                  <div className="actions">
+                    <button className="btn btn-primary btn-sm" onClick={() => login(appId)} disabled={lost || busy === appId}>
+                      {busy === appId ? 'Menandatangani…' : `Masuk ke ${appName}`}
+                    </button>
+                    <span className="fg-muted">challenge EIP-712 sekali pakai</span>
+                  </div>
+                )
+              }
+            >
+              {result ? (
+                <Props
+                  rows={[
+                    ['waktu login', <span className="tnum">{result.latencyMs} ms</span>],
+                    ['auth key', <Hash value={result.session.authKey} head={10} tail={6} />],
+                    ['token sesi', <code>{short(result.session.token, 10, 6)}</code>],
+                    [
+                      'berakhir',
+                      `${new Date(result.session.expiresAt).toLocaleTimeString('id-ID')} (${Math.max(0, Math.round((result.session.expiresAt - Date.now()) / 60000))} mnt)`,
+                    ],
+                    ['nonce', <code>{short(result.challenge.typedData.message.nonce, 10, 6)}</code>],
+                    ['signature', <code>{short(result.signature, 10, 6)}</code>],
+                    ['sesi dicek', result.checkedAt ? new Date(result.checkedAt).toLocaleTimeString('id-ID') : 'belum'],
+                  ]}
+                />
+              ) : (
+                <p className="box-empty">
+                  Server menerbitkan nonce, perangkat menandatangani dengan kunci autentikasi, server memverifikasi terhadap DID
+                  on-chain. Tidak ada transaksi.
+                </p>
+              )}
+            </Box>
+          );
+        })}
+      </div>
+
+      <Box title="Yang diperiksa server sebelum sesi terbit" flush>
+        <ul className="list">
+          {CHECKS.map(([name, note]) => (
+            <li key={name}>
+              <span className="ok-mark">
+                <CheckMark size={14} />
+              </span>
+              <strong>{name}</strong>
+              <span>{note}</span>
+            </li>
+          ))}
+        </ul>
+      </Box>
+    </>
   );
 }
