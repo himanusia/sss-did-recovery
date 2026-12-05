@@ -1,5 +1,13 @@
 import { useState, type ReactNode } from 'react';
 
+export function CheckMark({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+      <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function short(value: string, head = 8, tail = 6): string {
   if (!value) return '';
   if (value.length <= head + tail + 2) return value;
@@ -86,7 +94,6 @@ export function KeyValue({ label, children }: { label: string; children: ReactNo
 export function Empty({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="empty">
-      <div className="empty-mark">◇</div>
       <h3>{title}</h3>
       <p className="muted">{children}</p>
     </div>
@@ -125,10 +132,10 @@ export function ShareCard({
       }
     >
       <div className="share-top">
-        <span className="share-index">{String(guardian.envelope.index).padStart(2, '0')}</span>
+        <span className="share-index">Share {guardian.envelope.index}</span>
         <span className="share-name">{guardian.name}</span>
         {selectable ? (
-          <span className={`check ${selected ? 'check-on' : ''}`}>{selected ? '✓' : ''}</span>
+          <span className={`check ${selected ? 'check-on' : ''}`}>{selected ? <CheckMark size={14} /> : null}</span>
         ) : (
           <span className="share-tag">share</span>
         )}
@@ -136,8 +143,8 @@ export function ShareCard({
       <div className="share-token mono">{short(guardian.token, 22, 8)}</div>
       <div className="share-foot">
         <span className="share-state">
-          {verified === true && <span className="verified-text">✓ terverifikasi</span>}
-          {verified === false && <span className="danger-text">✕ tidak cocok</span>}
+          {verified === true && <span className="verified-text">terverifikasi</span>}
+          {verified === false && <span className="danger-text">tidak cocok</span>}
           {verified == null && !selectable && <span className="dim">bukti Merkle siap</span>}
           {verified == null && selectable && <span className="dim">belum dicek</span>}
         </span>
@@ -205,7 +212,7 @@ export function StepList({
         else if (current === step.id) status = index === steps.length - 1 ? 'active' : 'active';
         return (
           <li className={`step step-${status}`} key={step.id}>
-            <span className="step-dot">{status === 'done' ? '✓' : index + 1}</span>
+            <span className="step-dot">{status === 'done' ? <CheckMark size={14} /> : index + 1}</span>
             <div>
               <span className="step-label">{step.label}</span>
               <span className="step-detail">{step.detail}</span>

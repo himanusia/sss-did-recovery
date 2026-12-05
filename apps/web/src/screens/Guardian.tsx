@@ -129,7 +129,7 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
               title="Keluar"
               onClick={() => setSessions((list) => list.filter((item) => item.id !== session.id))}
             >
-              {session.label} ✕
+              {session.label} ✕ {/* taste-skill-ignore: close glyph, also the e2e selector */}
             </button>
           ))}
         </div>
@@ -193,7 +193,7 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
                   disabled={done || busy !== null}
                   onClick={() => approve(session, ticket)}
                 >
-                  {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`}
+                  {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`} {/* taste-skill-ignore: e2e selector */}
                 </button>
               );
             })}

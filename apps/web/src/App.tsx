@@ -10,85 +10,38 @@ import { GuardianScreen } from './screens/Guardian';
 
 type Tab = 'identity' | 'auth' | 'recovery' | 'guardian' | 'audit';
 
-const TABS: { id: Tab; label: string; title: string; subtitle: string; index: string }[] = [
+const TABS: { id: Tab; label: string; title: string; subtitle: string }[] = [
   {
     id: 'identity',
     label: 'Identitas',
     title: 'Identitas dan share',
     subtitle: 'Terbitkan DID, bagi recovery secret, simpan commitment on-chain',
-    index: '01',
   },
   {
     id: 'auth',
     label: 'Autentikasi',
     title: 'Autentikasi lintas platform',
     subtitle: 'Satu DID, dua aplikasi, challenge yang terikat konteks',
-    index: '02',
   },
   {
     id: 'recovery',
     label: 'Pemulihan',
     title: 'Pemulihan akun',
     subtitle: 'Rekonstruksi secret dari share, rotasi kunci tanpa pihak ketiga',
-    index: '03',
   },
   {
     id: 'guardian',
     label: 'Guardian',
     title: 'Konsol guardian',
     subtitle: 'Cocokkan kode dari pemilik, lalu setujui pelepasan share',
-    index: '04',
   },
   {
     id: 'audit',
     label: 'Audit',
     title: 'Audit trail',
     subtitle: 'Event registrasi, rotasi, dan pemulihan langsung dari chain',
-    index: '05',
   },
 ];
-
-function Icon({ name }: { name: Tab }) {
-  const common = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const };
-  return (
-    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-      {name === 'identity' && (
-        <>
-          <circle cx="12" cy="9" r="3.4" {...common} />
-          <path d="M5.5 19c1.2-3.1 3.6-4.6 6.5-4.6s5.3 1.5 6.5 4.6" {...common} />
-          <path d="M4 12a8 8 0 1 1 16 0" {...common} opacity="0.35" />
-        </>
-      )}
-      {name === 'auth' && (
-        <>
-          <circle cx="8.5" cy="12" r="3.5" {...common} />
-          <path d="M12 12h8M17 12v3M20 12v2.5" {...common} />
-        </>
-      )}
-      {name === 'recovery' && (
-        <>
-          <path d="M12 3.5 5.5 6v5.2c0 4 2.7 7.3 6.5 9.3 3.8-2 6.5-5.3 6.5-9.3V6L12 3.5Z" {...common} />
-          <path d="M12 9v4M12 15.6v.2" {...common} />
-        </>
-      )}
-      {name === 'guardian' && (
-        <>
-          <circle cx="8" cy="9" r="2.6" {...common} />
-          <circle cx="16" cy="9" r="2.6" {...common} />
-          <path d="M3.5 18c.8-2.4 2.5-3.6 4.5-3.6s3.7 1.2 4.5 3.6M11.5 18c.8-2.4 2.5-3.6 4.5-3.6s3.7 1.2 4.5 3.6" {...common} />
-        </>
-      )}
-      {name === 'audit' && (
-        <>
-          <path d="M5 7h14M5 12h14M5 17h9" {...common} />
-          <circle cx="3" cy="7" r="0.6" fill="currentColor" />
-          <circle cx="3" cy="12" r="0.6" fill="currentColor" />
-          <circle cx="3" cy="17" r="0.6" fill="currentColor" />
-        </>
-      )}
-    </svg>
-  );
-}
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('identity');
@@ -137,42 +90,30 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="rail">
-        <div className="brand">
-          <span className="brand-mark">
-            <span>S</span>
-          </span>
-          <div className="brand-text">
-            <strong>SSS / DID</strong>
-            <span>recovery console</span>
-          </div>
+        <div className="brand-text">
+          <strong>SSS / DID</strong>
+          <span>pemulihan akun</span>
         </div>
 
-        <nav className="nav">
+        <nav className="nav" aria-label="Bagian konsol">
           {TABS.map((item) => (
             <button
               key={item.id}
               className={`nav-item ${item.id === tab ? 'active' : ''}`}
+              aria-current={item.id === tab ? 'page' : undefined}
               onClick={() => setTab(item.id)}
             >
-              <span className="nav-icon">
-                <Icon name={item.id} />
-              </span>
-              <span className="nav-label">{item.label}</span>
-              <span className="nav-index mono">{item.index}</span>
+              {item.label}
             </button>
           ))}
         </nav>
 
-        <div className="rail-note">
-          <span className="tag">prototype riset</span>
-          <p>IF4035 Blockchain · Digital Identity</p>
-        </div>
 
         <div className="rail-foot">
           <div className={`chain-dot ${health ? 'online' : 'offline'}`} />
           <div className="chain-meta">
-            <span className="mono">{health ? `chain ${health.chainId}` : healthError ? 'rpc offline' : 'connecting'}</span>
-            <span className="mono dim">{health ? short(health.registry, 8, 6) : '—'}</span>
+            <span className="mono">{health ? `chain ${health.chainId}` : healthError ? 'RPC tidak terhubung' : 'menghubungkan'}</span>
+            <span className="dim">{health ? `registry ${short(health.registry, 6, 4)}` : ''}</span>
           </div>
         </div>
       </aside>
@@ -180,7 +121,6 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div className="topbar-text">
-            <span className="crumb mono">{active.index} / 0{TABS.length}</span>
             <h1>{active.title}</h1>
             <p className="muted">{active.subtitle}</p>
           </div>
