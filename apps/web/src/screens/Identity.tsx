@@ -2,16 +2,18 @@ import { useEffect, useState } from 'react';
 import type { Store } from '../identity';
 import { createIdentity, rotateAuthKey, type CreateStep } from '../identity';
 import { api } from '../api';
-import { Card, Hash, KeyValue, Pill, StepList, short } from '../components';
+import { Hash, Row, Rows, ShamirPlot, Stage, StepList, plotCaption, short } from '../components';
 
 const STEPS = [
-  { id: 'auth-key', label: 'Buat kunci autentikasi', detail: 'secp256k1, dibuat di perangkat' },
-  { id: 'shares', label: 'Bagi recovery secret', detail: 'Shamir k-of-n, secret tidak disimpan' },
+  { id: 'auth-key', label: 'Buat kunci autentikasi', detail: 'secp256k1, di browser ini' },
+  { id: 'shares', label: 'Bagi recovery secret', detail: 'Shamir k-of-n, secret dibuang' },
   { id: 'commitment', label: 'Komit root share', detail: 'Merkle root, bukan nilai share' },
   { id: 'signature', label: 'Tanda tangani registrasi', detail: 'EIP-191 atas digest kontrak' },
-  { id: 'relay', label: 'Kirim ke registry', detail: 'relayer bayar gas, kunci tetap milik user' },
-  { id: 'distribute', label: 'Sebar share terenkripsi', detail: 'disegel per guardian, urutan acak' },
+  { id: 'relay', label: 'Kirim ke registry', detail: 'relayer bayar gas' },
+  { id: 'distribute', label: 'Sebar share tersegel', detail: 'satu per guardian, urutan acak' },
 ];
+
+const WORDS = ['nol', 'satu', 'dua', 'tiga', 'empat', 'lima'];
 
 export function IdentityScreen({
   store,
@@ -26,6 +28,7 @@ export function IdentityScreen({
 }) {
   const [threshold, setThreshold] = useState(3);
   const [shareCount, setShareCount] = useState(5);
+  const [held, setHeld] = useState<number[]>([2, 4]);
   const [running, setRunning] = useState(false);
   const [currentStep, setCurrentStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +61,7 @@ export function IdentityScreen({
       const record = await createIdentity(threshold, shareCount, (step: CreateStep) => setCurrentStep(step));
       setCurrentStep(null);
       onStore({ identity: record, pending: null });
-      toast('Identitas terbit, share tersegel ke jaringan', 'ok');
+      toast('Identitas terbit, share tersegel ke guardian', 'ok');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       toast('Registrasi gagal', 'danger');
@@ -86,7 +89,7 @@ export function IdentityScreen({
     if (!identity) return;
     onStore({ ...store, identity: { ...identity, authPrivateKey: null } });
     setConfirmLost(false);
-    toast('Perangkat ditandai hilang. Autentikasi nonaktif sampai pemulihan selesai.', 'warn');
+    toast('Perangkat ditandai hilang. Login nonaktif sampai pemulihan selesai.', 'warn');
   }
 
   function reset() {
@@ -96,280 +99,187 @@ export function IdentityScreen({
     toast('State demo dihapus dari perangkat ini', 'ok');
   }
 
+  function toggle(x: number) {
+    setHeld((current) => (current.includes(x) ? current.filter((item) => item !== x) : [...current, x]));
+  }
+
   if (!identity) {
+    const shown = held.filter((x) => x <= shareCount);
     return (
-      <div className="stack">
-        <div className="grid two start">
-          <Card
-            title="Terbitkan identitas"
-            subtitle="Satu DID untuk semua aplikasi. Pemulihan tidak bergantung pada satu perangkat."
-          >
-            <div className="config">
-              <label className="field">
-                <span>Ambang pemulihan (k)</span>
-                <select
-                  value={threshold}
-                  disabled={running}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    setThreshold(next);
-                    if (next > shareCount) setShareCount(next);
-                  }}
-                >
-                  {[2, 3, 4].map((value) => (
-                    <option key={value} value={value}>
-                      {value} share
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Total share (n)</span>
-                <select
-                  value={shareCount}
-                  disabled={running}
-                  onChange={(event) => setShareCount(Number(event.target.value))}
-                >
-                  {[3, 4, 5].map((value) => (
-                    <option key={value} value={value} disabled={value < threshold}>
-                      {value} share
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <p className="hint config-hint">
-              Share tidak dipilih manual: setiap share disegel ke kunci publik satu guardian, urutannya diacak, dan
-              perangkat ini tidak menyimpan share setelah distribusi.
-            </p>
-
-            <div className="actions">
-              <button className="btn btn-primary" onClick={handleCreate} disabled={running}>
-                {running ? 'Menerbitkan…' : `Buat identitas ${threshold}-of-${shareCount}`}
-              </button>
-              <span className="hint">Kunci privat tidak pernah dikirim ke server.</span>
-            </div>
-            {error && <p className="error-box">{error}</p>}
-          </Card>
-
-          <Card title="Alur penerbitan" subtitle="Semua langkah kripto berjalan di browser ini.">
-            <StepList steps={STEPS} current={currentStep} errorAt={error ? currentStep : null} />
-          </Card>
-        </div>
-
-        <Card title="Kenapa dipisah" className="explain">
-          <div className="grid three">
-            <div className="explain-item">
-                            <h3>Kunci autentikasi</h3>
-              <p className="muted">
-                Dipakai menandatangani challenge login. Boleh hilang tanpa ikut menghilangkan identitas.
-              </p>
-            </div>
-            <div className="explain-item">
-              <h3>Recovery secret</h3>
-              <p className="muted">
-                Rahasia terpisah, dipecah dengan Shamir. Tidak ada satu perangkat pun yang menyimpan utuh.
-              </p>
-            </div>
-            <div className="explain-item">
-              <h3>Commitment on-chain</h3>
-              <p className="muted">
-                Registry hanya menyimpan root share dan alamat recovery key, bukan share atau secret.
-              </p>
-            </div>
+      <div className="screen">
+        <Stage
+          title={`Satu identitas, ${WORDS[shareCount]} penjaga.`}
+          lead="Kunci login dibuat di browser ini. Recovery secret dipecah dengan Shamir dan disegel ke guardian, jadi tidak ada satu pihak pun yang memegangnya utuh."
+          work={
+            <ShamirPlot
+              n={shareCount}
+              k={threshold}
+              held={shown}
+              onToggle={running ? undefined : toggle}
+              caption={<>{plotCaption(threshold, shown.length)} Klik titik untuk mengumpulkan atau melepas share.</>}
+            />
+          }
+        >
+          <p className="sentence">
+            Pulihkan dengan{' '}
+            <select
+              aria-label="Ambang pemulihan (k)"
+              value={threshold}
+              disabled={running}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                setThreshold(next);
+                if (next > shareCount) setShareCount(next);
+              }}
+            >
+              {[2, 3, 4].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>{' '}
+            dari{' '}
+            <select
+              aria-label="Total share (n)"
+              value={shareCount}
+              disabled={running}
+              onChange={(event) => setShareCount(Number(event.target.value))}
+            >
+              {[3, 4, 5].map((value) => (
+                <option key={value} value={value} disabled={value < threshold}>
+                  {value}
+                </option>
+              ))}
+            </select>{' '}
+            guardian.
+          </p>
+          <div className="actions">
+            <button className="btn btn-primary" onClick={handleCreate} disabled={running}>
+              {running ? 'Menerbitkan…' : `Buat identitas ${threshold}-of-${shareCount}`}
+            </button>
+            <span className="hint">Kunci privat tidak pernah dikirim ke server.</span>
           </div>
-        </Card>
+          {error && <p className="error-box">{error}</p>}
+          {(running || error) && <StepList steps={STEPS} current={currentStep} errorAt={error ? currentStep : null} />}
+        </Stage>
+
+        <Rows title="Tiga hal yang sengaja dipisah">
+          <Row mark="accent" name="Kunci autentikasi" note="Menandatangani challenge login. Boleh hilang tanpa ikut menghilangkan identitas." value="di perangkat" />
+          <Row mark="accent" name="Recovery secret" note="Rahasia terpisah, f(0) di kurva. Dibuang setelah dipecah." value="tidak disimpan" />
+          <Row mark="accent" name="Commitment share" note="Registry hanya menyimpan Merkle root, bukan share atau secret." value="on-chain" />
+        </Rows>
       </div>
     );
   }
 
+  const lost = !identity.authPrivateKey;
+  const count = distributed ?? identity.shareCount;
+
   return (
-    <div className="stack">
-      {!identity.authPrivateKey && (
-        <div className="banner banner-warn">
-          <div>
-            <strong>Perangkat ditandai hilang.</strong> Login nonaktif sampai pemulihan selesai.
+    <div className="screen">
+      <Stage
+        tone={lost ? 'danger' : undefined}
+        title={lost ? 'Perangkat ini kehilangan kuncinya.' : `Identitas aktif, versi ${identity.version}.`}
+        lead={
+          lost
+            ? `Login nonaktif di semua aplikasi. Kumpulkan ${identity.threshold} dari ${identity.shareCount} guardian untuk memulihkan akun.`
+            : 'Dokumen di kanan dibaca ulang dari registry on-chain. Kunci autentikasi ada di browser ini; recovery secret tidak ada di mana pun.'
+        }
+        work={
+          <div className="doc" data-ui>
+            <div className="doc-head">
+              <span className="doc-did">{short(identity.did, 18, 8)}</span>
+              <span className={`doc-status ${lost ? 'doc-status-off' : ''}`}>aktif · v{identity.version}</span>
+            </div>
+            <dl>
+              <dt>authKey</dt>
+              <dd><Hash value={identity.authAddress} head={12} tail={6} /></dd>
+              <dt>recoveryKey</dt>
+              <dd><Hash value={identity.recoveryAddress} head={12} tail={6} /></dd>
+              <dt>shareRoot</dt>
+              <dd><Hash value={identity.shareRoot} head={12} tail={6} /></dd>
+              <dt>threshold</dt>
+              <dd>{identity.threshold}-of-{identity.shareCount}</dd>
+              <dt>registrasi</dt>
+              <dd><Hash value={identity.registerTx} head={12} tail={6} /></dd>
+              <dt>dibuat</dt>
+              <dd>{new Date(identity.createdAt).toLocaleString('id-ID')}</dd>
+            </dl>
           </div>
-          <button className="btn btn-small btn-primary" onClick={goRecovery}>
-            Buka pemulihan
-          </button>
-        </div>
-      )}
-
-      <div className="grid two">
-        <Card
-          title="Dokumen identitas"
-          subtitle="Nilai yang tersimpan di registry, dibaca ulang dari chain."
-          action={<Pill tone="ok">aktif · v{identity.version}</Pill>}
-        >
-          <div className="did-block">
-            <span className="label">DID</span>
-            <Hash value={identity.did} head={18} tail={10} />
-          </div>
-          <div className="kv-grid">
-            <KeyValue label="Auth key">
-              <Hash value={identity.authAddress} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Recovery key">
-              <Hash value={identity.recoveryAddress} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Share root">
-              <Hash value={identity.shareRoot} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Threshold">
-              <span className="mono">
-                {identity.threshold}-of-{identity.shareCount}
-              </span>
-            </KeyValue>
-            <KeyValue label="Registrasi">
-              <Hash value={identity.registerTx} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Dibuat">
-              <span className="mono">{new Date(identity.createdAt).toLocaleString('id-ID')}</span>
-            </KeyValue>
-          </div>
-        </Card>
-
-        <Card title="Pemilik kunci" subtitle="Status perangkat yang memegang material rahasia.">
-          <ul className="checklist">
-            <li>
-              <span className={`dot ${identity.authPrivateKey ? 'dot-on' : 'dot-off'}`} />
-              <div>
-                <strong>Kunci autentikasi</strong>
-                <span className="muted">
-                  {identity.authPrivateKey ? 'ada di perangkat ini' : 'hilang bersama perangkat'}
-                </span>
-              </div>
-            </li>
-            <li>
-              <span className="dot dot-on" />
-              <div>
-                <strong>Recovery secret</strong>
-                <span className="muted">tidak tersimpan utuh di mana pun</span>
-              </div>
-            </li>
-            <li>
-              <span className={`dot ${distributed ? 'dot-on' : 'dot-off'}`} />
-              <div>
-                <strong>{distributed ?? identity.shareCount} share tersegel</strong>
-                <span className="muted">tersebar acak ke guardian, terenkripsi per penerima</span>
-              </div>
-            </li>
-            <li>
-              <span className="dot dot-on" />
-              <div>
-                <strong>Relayer</strong>
-                <span className="muted">mengirim transaksi dan membayar gas, tanpa memegang kunci</span>
-              </div>
-            </li>
-          </ul>
-          {error && <p className="error-box">{error}</p>}
-          <div className="actions actions-end">
-            {identity.authPrivateKey && (
-              <button className="btn btn-small btn-ghost" onClick={rotate} disabled={rotating}>
-                {rotating ? 'Merotasi…' : 'Rotasi auth key'}
-              </button>
-            )}
-            {identity.authPrivateKey ? (
-              confirmLost ? (
-                <div className="confirm">
-                  <span>Tandai perangkat hilang?</span>
-                  <button className="btn btn-small btn-danger" onClick={markLost}>
-                    Ya, hilang
-                  </button>
-                  <button className="btn btn-small btn-ghost" onClick={() => setConfirmLost(false)}>
-                    Batal
-                  </button>
-                </div>
-              ) : (
-                <button className="btn btn-small btn-ghost" onClick={() => setConfirmLost(true)}>
-                  Simulasikan perangkat hilang
+        }
+      >
+        {error && <p className="error-box">{error}</p>}
+        <div className="actions">
+          {lost && (
+            <button className="btn btn-primary" onClick={goRecovery}>
+              Buka pemulihan
+            </button>
+          )}
+          {!lost && (
+            <button className="btn btn-primary" onClick={rotate} disabled={rotating}>
+              {rotating ? 'Merotasi…' : 'Rotasi auth key'}
+            </button>
+          )}
+          {!lost &&
+            (confirmLost ? (
+              <span className="confirm">
+                Tandai perangkat hilang?
+                <button className="btn btn-danger" onClick={markLost}>
+                  Ya, hilang
                 </button>
-              )
-            ) : null}
-            {confirmReset ? (
-              <div className="confirm">
-                <span>Hapus identitas demo?</span>
-                <button className="btn btn-small btn-danger" onClick={reset}>
-                  Hapus
-                </button>
-                <button className="btn btn-small btn-ghost" onClick={() => setConfirmReset(false)}>
+                <button className="btn" onClick={() => setConfirmLost(false)}>
                   Batal
                 </button>
-              </div>
+              </span>
             ) : (
-              <button className="btn btn-small btn-ghost" onClick={() => setConfirmReset(true)}>
-                Reset demo
+              <button className="btn" onClick={() => setConfirmLost(true)}>
+                Simulasikan perangkat hilang
               </button>
-            )}
-          </div>
-        </Card>
+            ))}
+        </div>
+      </Stage>
+
+      <Stage
+        level={2}
+        title={`${count} share tersegel, 0 di perangkat.`}
+        lead={`Setiap share disegel ke kunci publik satu guardian dengan pemetaan acak, jadi jaringan tidak tahu kotak mana dipegang siapa. Share hanya keluar lewat tiket yang disetujui ${identity.threshold} guardian.`}
+        work={
+          <ShamirPlot
+            n={identity.shareCount}
+            k={identity.threshold}
+            held={[]}
+            sealed
+            caption="Kotak = share tersegel. Titiknya ada di kurva, tapi tidak ada pihak yang bisa membaca nilainya."
+          />
+        }
+      />
+
+      <Rows title="Siapa memegang apa">
+        <Row mark={lost ? 'off' : 'ok'} name="Kunci autentikasi" note="secp256k1, menandatangani login" value={lost ? 'hilang' : 'browser ini'} />
+        <Row mark="ok" name="Recovery secret" note="dibuang setelah dipecah, hanya ada lagi saat direkonstruksi" value="tidak di mana pun" />
+        <Row mark={distributed ? 'ok' : 'off'} name="Share" note="X25519 + HKDF-SHA256 + ChaCha20-Poly1305" value={`${count} guardian`} />
+        <Row mark="ok" name="Relayer" note="mengirim transaksi dan membayar gas, tanpa memegang kunci" value="server" />
+        <Row mark="none" name="Data on-chain per identitas" note="dua alamat, satu root, ambang, versi" value="~96 byte" />
+        <Row mark="none" name="DID hash" value={short(identity.didHash, 10, 6)} />
+      </Rows>
+
+      <div className="actions actions-quiet">
+        {confirmReset ? (
+          <span className="confirm">
+            Hapus identitas demo dari browser ini?
+            <button className="btn btn-danger" onClick={reset}>
+              Hapus
+            </button>
+            <button className="btn" onClick={() => setConfirmReset(false)}>
+              Batal
+            </button>
+          </span>
+        ) : (
+          <button className="btn" onClick={() => setConfirmReset(true)}>
+            Reset demo
+          </button>
+        )}
       </div>
-
-      <Card
-        title="Distribusi share"
-        subtitle="Satu share per guardian, disegel dengan kunci publik guardian itu. Urutan penempatan diacak di browser."
-      >
-        <div className="grid three">
-          <div className="metric">
-            <span className="metric-label">Envelope tersimpan</span>
-            <span className="metric-value">{distributed ?? '—'}</span>
-            <span className="metric-note">ciphertext, bukan nilai share</span>
-          </div>
-          <div className="metric">
-            <span className="metric-label">Share di perangkat</span>
-            <span className="metric-value">0</span>
-            <span className="metric-note">tidak ada salinan lokal setelah distribusi</span>
-          </div>
-          <div className="metric">
-            <span className="metric-label">Pemetaan share ↔ guardian</span>
-            <span className="metric-value">acak</span>
-            <span className="metric-note">jaringan tidak tahu isi kotak yang dipegang siapa</span>
-          </div>
-        </div>
-        <p className="footnote">
-          Guardian di demo ini adalah layanan yang berjalan bersama API supaya seluruh cerita bisa dijalankan di satu
-          mesin. Kotaknya nyata: tanpa kunci privat guardian isi envelope tidak bisa dibuka, dan setiap kunci itu
-          disegel dengan token milik guardian masing-masing yang tidak disimpan server. Share hanya keluar lewat tiket
-          yang disetujui k guardian, masing-masing dengan tokennya sendiri.
-        </p>
-      </Card>
-
-      <Card title="Ringkasan teknis" subtitle="Yang benar-benar dikirim ke chain saat registrasi.">
-        <div className="grid three">
-          <div className="metric">
-            <span className="metric-label">Byte on-chain</span>
-            <span className="metric-value">~96</span>
-            <span className="metric-note">dokumen + root, tanpa share</span>
-          </div>
-          <div className="metric">
-            <span className="metric-label">Operasi klien</span>
-            <span className="metric-value">5</span>
-            <span className="metric-note">keygen, split, seal, commit, sign</span>
-          </div>
-          <div className="metric">
-            <span className="metric-label">Auth key di server</span>
-            <span className="metric-value">0</span>
-            <span className="metric-note">relayer hanya menerima signature</span>
-          </div>
-        </div>
-        <div className="actions">
-          <button className="btn btn-ghost" onClick={goRecovery} disabled={!identity.authPrivateKey && !store.pending}>
-            Lihat alur pemulihan
-          </button>
-          <button
-            className="btn btn-ghost"
-            onClick={() => {
-              navigator.clipboard.writeText(identity.did);
-              toast('DID disalin', 'ok');
-            }}
-          >
-            Salin DID
-          </button>
-        </div>
-        <p className="footnote mono">did hash · {short(identity.didHash, 20, 8)}</p>
-      </Card>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type AuditEvent } from '../api';
 import type { Store } from '../identity';
-import { Card, Empty, Hash, Pill, short } from '../components';
+import { Empty, Hash, Row, Rows, Stage, short } from '../components';
 
 const LABELS: Record<AuditEvent['type'], { title: string; tone: 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' }> = {
   registered: { title: 'DID terdaftar', tone: 'ok' },
@@ -59,102 +59,79 @@ export function AuditScreen({ store, health }: { store: Store; health: { chainId
 
   if (!identity) {
     return (
-      <Empty title="Belum ada identitas">
+      <Empty title="Belum ada identitas.">
         Audit trail dibaca langsung dari event registry. Terbitkan identitas dulu.
       </Empty>
     );
   }
 
-  const counts = (events ?? []).reduce<Record<string, number>>((accumulator, event) => {
-    accumulator[event.type] = (accumulator[event.type] ?? 0) + 1;
-    return accumulator;
-  }, {});
+  const list = events ?? [];
+  const blocks = list.filter((event, index) => index === 0 || list[index - 1].txHash !== event.txHash);
 
   return (
-    <div className="stack">
-      <div className="grid three">
-        <Card className="mini">
-          <span className="metric-label">Event on-chain</span>
-          <span className="metric-value">{events?.length ?? '—'}</span>
-          <span className="metric-note">registrasi, rotasi, pemulihan</span>
-        </Card>
-        <Card className="mini">
-          <span className="metric-label">Rotasi kunci</span>
-          <span className="metric-value">{counts['key-rotated'] ?? 0}</span>
-          <span className="metric-note">setiap versi dokumen naik</span>
-        </Card>
-        <Card className="mini">
-          <span className="metric-label">Registry</span>
-          <span className="metric-value small mono">{health ? short(health.registry, 8, 6) : '—'}</span>
-          <span className="metric-note">chain {health?.chainId ?? '—'}</span>
-        </Card>
-      </div>
-
-      <Card
-        title="Audit trail"
-        subtitle="Setiap perubahan verification method tercatat sebagai event, bukan sekadar baris database."
-        action={
-          <button className="btn btn-small btn-ghost" onClick={load} disabled={loading}>
-            {loading ? 'Memuat…' : 'Muat ulang'}
-          </button>
-        }
-      >
-        {error && <p className="error-box">{error}</p>}
-        {!events && !error && <p className="muted">Memuat event…</p>}
-        {events && events.length === 0 && <p className="muted">Belum ada event.</p>}
-        {events && events.length > 0 && (
-          <ol className="timeline">
-            {events.map((event, index) => {
+    <div className="screen">
+      <Stage
+        title={events ? `${list.length} event, ${blocks.length} transaksi.` : 'Membaca event…'}
+        lead={`Setiap perubahan pada identitas ini tercatat sebagai event di registry${health ? ` (chain ${health.chainId})` : ''}, bukan baris database. Urutan dan waktunya bisa diperiksa siapa pun yang membaca chain.`}
+        work={
+          <div className="blocks" data-ui>
+            {blocks.length === 0 && <span className="blocks-empty">{error ?? 'Belum ada blok.'}</span>}
+            {blocks.map((event) => {
               const meta = LABELS[event.type];
-              const sameTransaction = index > 0 && events[index - 1].txHash === event.txHash;
               return (
-                <li key={`${event.txHash}-${event.logIndex}`} className="event">
-                  <span className={`event-dot event-${meta.tone}`} />
-                  <div className="event-body">
-                    <div className="event-head">
-                      <strong>{meta.title}</strong>
-                      <Pill tone={meta.tone}>blok {event.blockNumber}</Pill>
-                    </div>
-                    {sameTransaction ? (
-                      <span className="event-same">lanjutan dari transaksi yang sama</span>
-                    ) : (
-                      <div className="event-meta">
-                        <span className="mono dim">{fullTime(event.timestamp)}</span>
-                        <Hash value={event.txHash} head={8} tail={6} />
-                      </div>
-                    )}
-                    <div className="event-data">
-                      {detailRows(event).map((row) => (
-                        <span key={row.label}>
-                          <span className="dim">{row.label}</span>
-                          <span className="mono">{short(row.value, 14, 6)}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </li>
+                <div key={event.txHash} className={`block block-${meta.tone}`} title={meta.title}>
+                  <span className="block-number">#{event.blockNumber}</span>
+                  <span className="block-title">{meta.title}</span>
+                </div>
               );
             })}
-          </ol>
-        )}
-      </Card>
-
-      <Card title="Kenapa on-chain" subtitle="Audit yang tidak bergantung pada operator layanan.">
-        <div className="grid three">
-          <div className="fact">
-            <h3>Urutan bisa diperiksa</h3>
-            <p className="muted">Event memberi urutan dan bukti waktu untuk registrasi, pembatalan, dan rotasi.</p>
           </div>
-          <div className="fact">
-            <h3>Tanpa data pribadi</h3>
-            <p className="muted">Hanya hash DID, alamat publik, root share, dan versi yang disimpan.</p>
-          </div>
-          <div className="fact">
-            <h3>Lintas aplikasi</h3>
-            <p className="muted">Semua aplikasi membaca dokumen yang sama, jadi rotasi langsung berlaku di mana-mana.</p>
-          </div>
+        }
+      >
+        <div className="actions">
+          <button className="btn" onClick={load} disabled={loading}>
+            {loading ? 'Memuat…' : 'Muat ulang'}
+          </button>
+          {health && <span className="hint">registry {short(health.registry, 8, 6)}</span>}
         </div>
-      </Card>
+      </Stage>
+
+      {error && <p className="error-box">{error}</p>}
+
+      {list.length > 0 && (
+        <Rows title="Audit trail">
+          {list.map((event, index) => {
+            const meta = LABELS[event.type];
+            const sameTransaction = index > 0 && list[index - 1].txHash === event.txHash;
+            return (
+              <li key={`${event.txHash}-${event.logIndex}`} className="row row-event">
+                <span className={`row-mark row-mark-${meta.tone}`} />
+                <span className="row-name">
+                  {meta.title}
+                  <span className="row-note">
+                    {sameTransaction ? 'transaksi yang sama dengan event di atas' : fullTime(event.timestamp)}
+                    {!sameTransaction && <> · <Hash value={event.txHash} head={8} tail={6} /></>}
+                  </span>
+                  <span className="row-data">
+                    {detailRows(event).map((row) => (
+                      <span key={row.label}>
+                        {row.label} <b>{short(row.value, 10, 6)}</b>
+                      </span>
+                    ))}
+                  </span>
+                </span>
+                <span className="row-value">blok {event.blockNumber}</span>
+              </li>
+            );
+          })}
+        </Rows>
+      )}
+
+      <Rows title="Kenapa dicatat on-chain">
+        <Row mark="none" name="Urutan bisa diperiksa" note="event memberi urutan dan bukti waktu untuk registrasi, pembatalan, dan rotasi" value="blok + log index" />
+        <Row mark="none" name="Tanpa data pribadi" note="hanya hash DID, alamat publik, root share, dan versi" value="NFR-17" />
+        <Row mark="none" name="Berlaku di semua aplikasi" note="semua aplikasi membaca dokumen yang sama" value="NFR-13" />
+      </Rows>
     </div>
   );
 }

@@ -49,17 +49,25 @@ network, not a Hardhat in-process chain.
 
 ## Screens
 
-| Identity | Authentication |
+The console is built around one working figure: the Shamir polynomial. The secret is f(0),
+every guardian's share is a point on the curve, and the screens drive it: with fewer than k
+points many curves still fit, with k points there is exactly one.
+
+| Start: collect shares on the curve | Identity |
 | --- | --- |
-| ![Identity](docs/screenshots/01-identity.png) | ![Authentication](docs/screenshots/02-auth.png) |
+| ![Start](docs/screenshots/00-start.png) | ![Identity](docs/screenshots/01-identity.png) |
+
+| Authentication at two apps | Recovery in progress: the code read to the guardians |
+| --- | --- |
+| ![Authentication](docs/screenshots/02-auth.png) | ![Recovery pending](docs/screenshots/07-recovery-pending.png) |
+
+| Guardian console | Someone else's request, cleared with the recovery key |
+| --- | --- |
+| ![Guardian](docs/screenshots/05-guardian.png) | ![Foreign request](docs/screenshots/06-foreign-request.png) |
 
 | Recovery result | Audit trail |
 | --- | --- |
 | ![Recovery](docs/screenshots/03-recovery.png) | ![Audit](docs/screenshots/04-audit.png) |
-
-| Guardian console (per-guardian tokens) | Someone else's request, cleared with the recovery key |
-| --- | --- |
-| ![Guardian](docs/screenshots/05-guardian.png) | ![Foreign request](docs/screenshots/06-foreign-request.png) |
 
 Screenshots come from the browser test (`scripts/stack.sh screenshots`), so they always show
 the current build.
@@ -137,9 +145,9 @@ scripts/stack.sh test
 
 | Suite | Tests | What it covers |
 | --- | --- | --- |
-| `@sss/crypto` (vitest) | 11 | split/combine, k−1 insufficiency, tampered shares, commitments, DID helpers |
-| `@sss/contracts` (hardhat) | 12 | signed registration, rotation, timelock, replay, wrong signer, cancellation |
-| `services/api` (pytest + PostgreSQL) | 34 | SSS, sealing, HTTP contract, challenge/app binding, expiry, replay, recovery wiring, guardian deposit/collect rules |
+| `@sss/crypto` (vitest) | 13 | split/combine, k−1 insufficiency, tampered shares, commitments, DID helpers |
+| `@sss/contracts` (hardhat) | 18 | signed registration, rotation, timelock, replay, wrong signer, cancellation |
+| `services/api` (pytest + PostgreSQL) | 52 | SSS, sealing, HTTP contract, challenge/app binding, expiry, replay, recovery wiring, guardian deposit/collect rules |
 | e2e (`scripts/stack.sh demo`) | 10 steps | register → distribute → 2 logins → cross-app rejection → loss → 3-of-5 rewrap → rotate → old key dead → audit |
 
 The API suite needs the database: `docker compose up -d postgres` (part of `stack.sh boot`).

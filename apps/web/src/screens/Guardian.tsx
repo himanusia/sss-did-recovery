@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type GuardianTicket } from '../api';
-import { Card, Hash, KeyValue, Pill } from '../components';
+import { Hash, Stage } from '../components';
 
 const TOKENS_KEY = 'sss-did-guardian-tokens';
 
@@ -54,7 +54,9 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
   useEffect(() => {
     if (sessions.length === 0) return;
     load(sessions);
-    const timer = window.setInterval(() => load(sessions), 10000);
+    // Every signed-in guardian costs one request per poll, and nginx allows 60 a
+    // minute on these routes, so poll slowly and refresh only what changed.
+    const timer = window.setInterval(() => load(sessions), 20000);
     return () => window.clearInterval(timer);
   }, [sessions.map((item) => item.id).join(',')]);
 
@@ -76,7 +78,17 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
     try {
       await api.guardianApprove(session.token, ticket.ticketId);
       toast(`${session.label} menyetujui tiket ${ticket.code}`, 'ok');
-      await load();
+      const mine = (await api.guardianTickets(session.token)).tickets;
+      setTickets((current) => {
+        const next: Record<string, GuardianTicket[]> = { ...current, [session.id]: mine };
+        const fresh = mine.find((item) => item.ticketId === ticket.ticketId);
+        if (fresh) {
+          for (const id of Object.keys(next)) {
+            next[id] = next[id].map((item) => (item.ticketId === fresh.ticketId ? { ...item, ...fresh, holders: item.holders } : item));
+          }
+        }
+        return next;
+      });
     } catch (cause) {
       setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
     } finally {
@@ -102,104 +114,110 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
   const match = typed.length === 9 ? open.filter(({ ticket }) => ticket.code === typed) : [];
 
   return (
-    <div className="stack">
-      <Card
-        title="Masuk sebagai guardian"
-        subtitle="Setiap guardian punya token sendiri (scripts/stack.sh provision → .guardian-tokens). Server tidak menyimpan token; tanpa token guardian itu, kunci dan share-nya tidak bisa dibuka."
-      >
-        <div className="config">
-          <label className="field">
-            <span>Token guardian</span>
-            <input
-              type="password"
-              placeholder="g1.…"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-          </label>
-        </div>
-        <div className="actions">
-          <button className="btn btn-primary" disabled={!draft.trim()} onClick={signIn}>
-            Masuk
-          </button>
-          {sessions.map((session) => (
-            <button
-              key={session.id}
-              className="btn btn-small btn-ghost"
-              title="Keluar"
-              onClick={() => setSessions((list) => list.filter((item) => item.id !== session.id))}
-            >
-              {session.label} ✕ {/* taste-skill-ignore: close glyph, also the e2e selector */}
-            </button>
-          ))}
-        </div>
-        {error && <p className="error-box">{error}</p>}
-      </Card>
-
-      {sessions.length > 0 && (
-        <Card
-          title="Kode dari pemilik"
-          subtitle={`${open.length} tiket terbuka untuk identitas yang share-nya kamu pegang. Ketik kode yang dibacakan pemilik lewat telepon atau tatap muka.`}
-        >
-          <div className="config">
-            <label className="field">
-              <span>Kode verifikasi</span>
+    <div className="screen">
+      <Stage
+        title="Konsol guardian."
+        lead="Guardian memegang satu share yang tersegel. Saat pemilik kehilangan perangkat, ia menelepon dan membacakan kode; guardian menyetujui hanya tiket dengan kode itu."
+        work={
+          <div className="signin" data-ui>
+            <label className="signin-field">
+              <span>Token guardian</span>
               <input
-                className="mono"
-                placeholder="XXXX-XXXX"
-                value={heard}
-                onChange={(event) => setHeard(event.target.value)}
+                type="password"
+                placeholder="g1.…"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && draft.trim()) signIn();
+                }}
               />
             </label>
-          </div>
-          {typed.length === 9 && match.length === 0 && (
-            <p className="error-box">
-              Tidak ada tiket dengan kode itu. Jangan setujui apa pun: minta pemilik membacakan ulang kodenya.
+            <button className="app-btn app-btn-main" disabled={!draft.trim()} onClick={signIn}>
+              Masuk
+            </button>
+            <p className="signin-note">
+              Token dibuat sekali lewat <code>scripts/stack.sh provision</code>. Server tidak menyimpannya; tanpa token
+              itu kunci guardian dan share-nya tidak bisa dibuka.
             </p>
-          )}
-        </Card>
-      )}
+            {sessions.length > 0 && (
+              <div className="signin-sessions">
+                <span>Masuk sebagai</span>
+                {sessions.map((session) => (
+                  <button
+                    key={session.id}
+                    className="chip"
+                    title="Keluar"
+                    onClick={() => setSessions((list) => list.filter((item) => item.id !== session.id))}
+                  >
+                    {session.label} ✕ {/* taste-skill-ignore: close glyph, also the e2e selector */}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        }
+      >
+        {error && <p className="error-box">{error}</p>}
+      </Stage>
 
-      {match.map(({ ticket, holders }) => (
-        <Card
-          key={ticket.ticketId}
-          title={`Tiket ${ticket.code} · request #${ticket.requestId}`}
-          subtitle="Kode cocok. Setujui atas nama setiap guardian yang kamu wakili."
-          action={
-            ticket.ready ? (
-              <Pill tone="ok">siap</Pill>
-            ) : (
-              <Pill tone="warn">
-                {ticket.approvals.length}/{ticket.threshold}
-              </Pill>
-            )
-          }
-        >
-          <div className="kv-grid">
-            <KeyValue label="DID hash">
-              <Hash value={ticket.didHash} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Dibuat">
-              <span className="mono">{new Date(ticket.createdAt).toLocaleString('id-ID')}</span>
-            </KeyValue>
+      {sessions.length > 0 && (
+        <section className="typeline">
+          <label className="typeline-label" htmlFor="heard-code">
+            Kode yang dibacakan pemilik · {open.length} tiket terbuka untuk share yang kamu pegang
+          </label>
+          <input
+            id="heard-code"
+            className="typeline-input"
+            data-ui
+            placeholder="XXXX-XXXX"
+            autoComplete="off"
+            spellCheck={false}
+            value={heard}
+            onChange={(event) => setHeard(event.target.value)}
+          />
+          <div className="typeline-answer">
+            {typed.length < 9 && <p className="hint">Ketik sembilan karakter, termasuk tanda hubung. Daftar kode tidak pernah ditampilkan.</p>}
+            {typed.length === 9 && match.length === 0 && (
+              <p className="error-box">
+                Tidak ada tiket dengan kode itu. Jangan setujui apa pun: minta pemilik membacakan ulang kodenya.
+              </p>
+            )}
+            {match.map(({ ticket, holders }) => (
+              <div className="ticket" data-ui key={ticket.ticketId}>
+                <div className="ticket-head">
+                  <strong>
+                    Tiket {ticket.code} · request #{ticket.requestId}
+                  </strong>
+                  <span className={`ticket-state ${ticket.ready ? 'ticket-ready' : ''}`}>
+                    {ticket.ready ? 'siap' : `${ticket.approvals.length}/${ticket.threshold} setuju`}
+                  </span>
+                </div>
+                <dl className="app-facts">
+                  <dt>DID hash</dt>
+                  <dd><Hash value={ticket.didHash} head={10} tail={6} /></dd>
+                  <dt>dibuat</dt>
+                  <dd>{new Date(ticket.createdAt).toLocaleString('id-ID')}</dd>
+                </dl>
+                <div className="app-actions">
+                  {holders.map((session) => {
+                    const done = ticket.approvals.includes(session.id);
+                    return (
+                      <button
+                        key={session.id}
+                        className={`app-btn ${done ? 'app-btn-done' : 'app-btn-main'}`}
+                        disabled={done || busy !== null}
+                        onClick={() => approve(session, ticket)}
+                      >
+                        {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`} {/* taste-skill-ignore: e2e selector */}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="actions">
-            {holders.map((session) => {
-              const done = ticket.approvals.includes(session.id);
-              return (
-                <button
-                  key={session.id}
-                  className={`btn btn-small ${done ? 'btn-ghost' : 'btn-primary'}`}
-                  disabled={done || busy !== null}
-                  onClick={() => approve(session, ticket)}
-                >
-                  {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`} {/* taste-skill-ignore: e2e selector */}
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-      ))}
+        </section>
+      )}
     </div>
   );
 }
