@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type AuditEvent } from '../api';
 import type { Store } from '../identity';
-import { Empty, Hash, Row, Rows, Stage, short } from '../components';
+import { Box, Empty, Flash, Hash, PageHead, Pill, short } from '../components';
 
 const LABELS: Record<AuditEvent['type'], { title: string; tone: 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' }> = {
   registered: { title: 'DID terdaftar', tone: 'ok' },
@@ -59,79 +59,69 @@ export function AuditScreen({ store, health }: { store: Store; health: { chainId
 
   if (!identity) {
     return (
-      <Empty title="Belum ada identitas.">
+      <Empty title="Belum ada identitas">
         Audit trail dibaca langsung dari event registry. Terbitkan identitas dulu.
       </Empty>
     );
   }
 
   const list = events ?? [];
-  const blocks = list.filter((event, index) => index === 0 || list[index - 1].txHash !== event.txHash);
+  const txCount = new Set(list.map((event) => event.txHash)).size;
 
   return (
-    <div className="screen">
-      <Stage
-        title={events ? `${list.length} event, ${blocks.length} transaksi.` : 'Membaca event…'}
-        lead={`Setiap perubahan pada identitas ini tercatat sebagai event di registry${health ? ` (chain ${health.chainId})` : ''}, bukan baris database. Urutan dan waktunya bisa diperiksa siapa pun yang membaca chain.`}
-        work={
-          <div className="blocks" data-ui>
-            {blocks.length === 0 && <span className="blocks-empty">{error ?? 'Belum ada blok.'}</span>}
-            {blocks.map((event) => {
-              const meta = LABELS[event.type];
-              return (
-                <div key={event.txHash} className={`block block-${meta.tone}`} title={meta.title}>
-                  <span className="block-number">#{event.blockNumber}</span>
-                  <span className="block-title">{meta.title}</span>
-                </div>
-              );
-            })}
-          </div>
-        }
-      >
-        <div className="actions">
+    <>
+      <PageHead
+        title="Audit trail"
+        description={`Event registry untuk DID ini${health ? ` di chain ${health.chainId}` : ''}. Urutan dan waktunya bisa diperiksa siapa pun yang membaca chain.`}
+        actions={
           <button className="btn" onClick={load} disabled={loading}>
             {loading ? 'Memuat…' : 'Muat ulang'}
           </button>
-          {health && <span className="hint">registry {short(health.registry, 8, 6)}</span>}
-        </div>
-      </Stage>
-
-      {error && <p className="error-box">{error}</p>}
-
-      {list.length > 0 && (
-        <Rows title="Audit trail">
-          {list.map((event, index) => {
-            const meta = LABELS[event.type];
-            const sameTransaction = index > 0 && list[index - 1].txHash === event.txHash;
-            return (
-              <li key={`${event.txHash}-${event.logIndex}`} className="row row-event">
-                <span className={`row-mark row-mark-${meta.tone}`} />
-                <span className="row-name">
-                  {meta.title}
-                  <span className="row-note">
-                    {sameTransaction ? 'transaksi yang sama dengan event di atas' : fullTime(event.timestamp)}
-                    {!sameTransaction && <> · <Hash value={event.txHash} head={8} tail={6} /></>}
-                  </span>
-                  <span className="row-data">
-                    {detailRows(event).map((row) => (
-                      <span key={row.label}>
-                        {row.label} <b>{short(row.value, 10, 6)}</b>
-                      </span>
-                    ))}
-                  </span>
-                </span>
-                <span className="row-value">blok {event.blockNumber}</span>
-              </li>
-            );
-          })}
-        </Rows>
-      )}
-
-      <Rows title="Kenapa dicatat on-chain">
-        <Row mark="none" name="Urutan bisa diperiksa" note="event memberi urutan dan bukti waktu untuk registrasi, pembatalan, dan rotasi" value="blok + log index" />
-        <Row mark="none" name="Tanpa data pribadi" note="hanya hash DID, alamat publik, root share, dan versi" value="NFR-17" />
-        <Row mark="none" name="Berlaku di semua aplikasi" note="semua aplikasi membaca dokumen yang sama" value="NFR-13" />
-      </Rows>
-    </div>
+        }
+      />
+      {error && <Flash tone="danger">{error}</Flash>}
+      <Box title={events ? `${list.length} event · ${txCount} transaksi` : 'Memuat event…'} meta={health ? <span>registry <code>{short(health.registry, 8, 6)}</code></span> : undefined} flush>
+        {list.length === 0 ? (
+          <p className="box-empty">{events ? 'Belum ada event.' : 'Memuat…'}</p>
+        ) : (
+          <table className="table table-audit">
+            <thead>
+              <tr>
+                <th className="num">Blok</th>
+                <th>Event</th>
+                <th>Waktu</th>
+                <th>Transaksi</th>
+                <th>Data</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((event, index) => {
+                const meta = LABELS[event.type];
+                const sameTransaction = index > 0 && list[index - 1].txHash === event.txHash;
+                return (
+                  <tr key={`${event.txHash}-${event.logIndex}`}>
+                    <td className="num">
+                      <code>{event.blockNumber}</code>
+                    </td>
+                    <td>
+                      <Pill tone={meta.tone}>{meta.title}</Pill>
+                    </td>
+                    <td className="nowrap">{sameTransaction ? <span className="fg-muted">transaksi sama</span> : fullTime(event.timestamp)}</td>
+                    <td>{sameTransaction ? <span className="fg-muted">↑</span> : <Hash value={event.txHash} head={8} tail={6} />}</td>
+                    <td className="data">
+                      {detailRows(event).map((row) => (
+                        <span key={row.label}>
+                          <span className="fg-muted">{row.label}</span> <code>{short(row.value, 8, 6)}</code>
+                        </span>
+                      ))}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Box>
+    </>
   );
 }

@@ -18,12 +18,24 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'audit', label: 'Audit' },
 ];
 
+function readTab(): Tab {
+  const value = new URLSearchParams(window.location.search).get('tab');
+  return TABS.some((item) => item.id === value) ? (value as Tab) : 'identity';
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>('identity');
+  const [tab, setTabState] = useState<Tab>(readTab);
   const [store, setStore] = useState<Store>(() => loadStore());
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: string; id: number } | null>(null);
+
+  function setTab(next: Tab) {
+    setTabState(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', next);
+    window.history.replaceState(null, '', url);
+  }
 
   useEffect(() => {
     saveStore(store);
@@ -64,36 +76,53 @@ export default function App() {
 
   return (
     <div className="shell">
-      <header className="bar">
-        <span className="wordmark">sss/did</span>
-        <nav className="nav" aria-label="Bagian konsol">
-          {TABS.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${item.id === tab ? 'active' : ''}`}
-              aria-current={item.id === tab ? 'page' : undefined}
-              onClick={() => setTab(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <div className="bar-side">
+      <a className="skip" href="#main">Lewati ke konten</a>
+      <header className="header">
+        <div className="header-brand">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <rect width="24" height="24" rx="6" fill="currentColor" />
+            <path d="M6 16.5c2.2-5.5 4.4-8 6-8s3.8 2.5 6 8" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
+            <circle cx="6" cy="16.5" r="1.6" fill="#fff" />
+            <circle cx="12" cy="8.5" r="1.6" fill="#fff" />
+            <circle cx="18" cy="16.5" r="1.6" fill="#fff" />
+          </svg>
+          <strong>sss/did</strong>
+          <span className="header-sep">/</span>
+          <span>konsol pemulihan</span>
+        </div>
+        <div className="header-meta">
+          <span className={`net ${health ? 'net-on' : 'net-off'}`} title={health ? health.registry : healthError ?? ''}>
+            {health ? `Besu QBFT · chain ${health.chainId}` : healthError ? 'RPC tidak terhubung' : 'Menghubungkan…'}
+          </span>
           {identity ? (
             <span className="did-chip" title={identity.did}>
-              <span className={`key-state ${identity.authPrivateKey ? 'key-on' : 'key-off'}`}>
-                {identity.authPrivateKey ? 'kunci di perangkat' : 'kunci hilang'}
+              <code translate="no">{short(identity.did, 12, 4)}</code>
+              <span className="counter">v{identity.version}</span>
+              <span className={identity.authPrivateKey ? 'pill pill-ok' : 'pill pill-danger'}>
+                {identity.authPrivateKey ? 'kunci ada' : 'kunci hilang'}
               </span>
-              <span className="did-chip-id">{short(identity.did, 12, 4)}</span>
-              <span className="did-version">v{identity.version}</span>
             </span>
           ) : (
-            <span className="did-chip did-chip-empty">belum ada identitas</span>
+            <span className="fg-muted">Belum ada identitas</span>
           )}
         </div>
       </header>
 
-      <main className="main">
+      <nav className="tabs" aria-label="Bagian konsol">
+        {TABS.map((item) => (
+          <button
+            key={item.id}
+            className={`tab ${item.id === tab ? 'tab-active' : ''}`}
+            aria-current={item.id === tab ? 'page' : undefined}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+            {item.id === 'recovery' && store.pending && <span className="counter counter-accent">berjalan</span>}
+          </button>
+        ))}
+      </nav>
+
+      <main className="main" id="main">
         <div className="tab-panel" hidden={tab !== 'identity'}>
           <IdentityScreen store={store} onStore={setStore} toast={notify} goRecovery={() => setTab('recovery')} />
         </div>
@@ -111,20 +140,18 @@ export default function App() {
         </div>
       </main>
 
-      <footer className="foot">
-        <span className="foot-name">sss/did</span>
-        <span>
-          Prototipe IF4035 Blockchain. Kunci demo disimpan di localStorage perangkat ini.
-          {health
-            ? ` Besu QBFT chain ${health.chainId}, registry ${short(health.registry, 6, 4)}, relayer ${short(health.relayer, 6, 4)}.`
-            : healthError
-              ? ' RPC tidak terhubung.'
-              : ' Menghubungkan ke chain…'}
-        </span>
+      <footer className="footer">
+        <span>Prototipe IF4035 Blockchain · kunci demo disimpan di localStorage perangkat ini</span>
+        {health && (
+          <span>
+            registry <code translate="no">{short(health.registry, 6, 4)}</code> · relayer{' '}
+            <code translate="no">{short(health.relayer, 6, 4)}</code>
+          </span>
+        )}
       </footer>
 
       {toast && (
-        <div className={`toast toast-${toast.tone}`} key={toast.id} role="status">
+        <div className={`toast toast-${toast.tone}`} key={toast.id} role="status" aria-live="polite">
           {toast.message}
         </div>
       )}
