@@ -10,37 +10,12 @@ import { GuardianScreen } from './screens/Guardian';
 
 type Tab = 'identity' | 'auth' | 'recovery' | 'guardian' | 'audit';
 
-const TABS: { id: Tab; label: string; title: string; subtitle: string }[] = [
-  {
-    id: 'identity',
-    label: 'Identitas',
-    title: 'Identitas dan share',
-    subtitle: 'Terbitkan DID, bagi recovery secret, simpan commitment on-chain',
-  },
-  {
-    id: 'auth',
-    label: 'Autentikasi',
-    title: 'Autentikasi lintas platform',
-    subtitle: 'Satu DID, dua aplikasi, challenge yang terikat konteks',
-  },
-  {
-    id: 'recovery',
-    label: 'Pemulihan',
-    title: 'Pemulihan akun',
-    subtitle: 'Rekonstruksi secret dari share, rotasi kunci tanpa pihak ketiga',
-  },
-  {
-    id: 'guardian',
-    label: 'Guardian',
-    title: 'Konsol guardian',
-    subtitle: 'Cocokkan kode dari pemilik, lalu setujui pelepasan share',
-  },
-  {
-    id: 'audit',
-    label: 'Audit',
-    title: 'Audit trail',
-    subtitle: 'Event registrasi, rotasi, dan pemulihan langsung dari chain',
-  },
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'identity', label: 'Identitas' },
+  { id: 'auth', label: 'Autentikasi' },
+  { id: 'recovery', label: 'Pemulihan' },
+  { id: 'guardian', label: 'Guardian' },
+  { id: 'audit', label: 'Audit' },
 ];
 
 export default function App() {
@@ -85,16 +60,12 @@ export default function App() {
     setToast({ message, tone, id: Date.now() });
   }
 
-  const active = TABS.find((item) => item.id === tab) ?? TABS[0];
+  const identity = store.identity;
 
   return (
     <div className="shell">
-      <aside className="rail">
-        <div className="brand-text">
-          <strong>SSS / DID</strong>
-          <span>pemulihan akun</span>
-        </div>
-
+      <header className="bar">
+        <span className="wordmark">sss/did</span>
         <nav className="nav" aria-label="Bagian konsol">
           {TABS.map((item) => (
             <button
@@ -107,63 +78,53 @@ export default function App() {
             </button>
           ))}
         </nav>
-
-
-        <div className="rail-foot">
-          <div className={`chain-dot ${health ? 'online' : 'offline'}`} />
-          <div className="chain-meta">
-            <span className="mono">{health ? `chain ${health.chainId}` : healthError ? 'RPC tidak terhubung' : 'menghubungkan'}</span>
-            <span className="dim">{health ? `registry ${short(health.registry, 6, 4)}` : ''}</span>
-          </div>
+        <div className="bar-side">
+          {identity ? (
+            <span className="did-chip" title={identity.did}>
+              <span className={`key-state ${identity.authPrivateKey ? 'key-on' : 'key-off'}`}>
+                {identity.authPrivateKey ? 'kunci di perangkat' : 'kunci hilang'}
+              </span>
+              <span className="did-chip-id">{short(identity.did, 12, 4)}</span>
+              <span className="did-version">v{identity.version}</span>
+            </span>
+          ) : (
+            <span className="did-chip did-chip-empty">belum ada identitas</span>
+          )}
         </div>
-      </aside>
+      </header>
 
       <main className="main">
-        <header className="topbar">
-          <div className="topbar-text">
-            <h1>{active.title}</h1>
-            <p className="muted">{active.subtitle}</p>
-          </div>
-          <div className="topbar-side">
-            {store.identity ? (
-              <div className="did-chip" title={store.identity.did}>
-                <span className={`dot ${store.identity.authPrivateKey ? 'dot-on' : 'dot-off'}`} />
-                <span className="mono">{short(store.identity.did, 14, 6)}</span>
-                <span className="did-version">v{store.identity.version}</span>
-              </div>
-            ) : (
-              <span className="pill">belum ada identitas</span>
-            )}
-          </div>
-        </header>
-
-        <div className="page">
-          <div className="tab-panel" hidden={tab !== 'identity'}>
-            <IdentityScreen store={store} onStore={setStore} toast={notify} goRecovery={() => setTab('recovery')} />
-          </div>
-          <div className="tab-panel" hidden={tab !== 'auth'}>
-            <AuthScreen store={store} health={health} goRecovery={() => setTab('recovery')} />
-          </div>
-          <div className="tab-panel" hidden={tab !== 'recovery'}>
-            <RecoveryScreen store={store} onStore={setStore} toast={notify} goAuth={() => setTab('auth')} />
-          </div>
-          <div className="tab-panel" hidden={tab !== 'guardian'}>
-            <GuardianScreen toast={notify} />
-          </div>
-          <div className="tab-panel" hidden={tab !== 'audit'}>
-            <AuditScreen store={store} health={health} />
-          </div>
-
-          <footer className="page-foot">
-            <span>Prototype penelitian, bukan produk. Kunci demo disimpan di localStorage perangkat ini.</span>
-            <span className="mono">{health ? `relayer ${short(health.relayer, 6, 4)}` : 'tanpa koneksi'}</span>
-          </footer>
+        <div className="tab-panel" hidden={tab !== 'identity'}>
+          <IdentityScreen store={store} onStore={setStore} toast={notify} goRecovery={() => setTab('recovery')} />
+        </div>
+        <div className="tab-panel" hidden={tab !== 'auth'}>
+          <AuthScreen store={store} health={health} goRecovery={() => setTab('recovery')} />
+        </div>
+        <div className="tab-panel" hidden={tab !== 'recovery'}>
+          <RecoveryScreen store={store} onStore={setStore} toast={notify} goAuth={() => setTab('auth')} />
+        </div>
+        <div className="tab-panel" hidden={tab !== 'guardian'}>
+          <GuardianScreen toast={notify} />
+        </div>
+        <div className="tab-panel" hidden={tab !== 'audit'}>
+          <AuditScreen store={store} health={health} />
         </div>
       </main>
 
+      <footer className="foot">
+        <span className="foot-name">sss/did</span>
+        <span>
+          Prototipe IF4035 Blockchain. Kunci demo disimpan di localStorage perangkat ini.
+          {health
+            ? ` Besu QBFT chain ${health.chainId}, registry ${short(health.registry, 6, 4)}, relayer ${short(health.relayer, 6, 4)}.`
+            : healthError
+              ? ' RPC tidak terhubung.'
+              : ' Menghubungkan ke chain…'}
+        </span>
+      </footer>
+
       {toast && (
-        <div className={`toast toast-${toast.tone}`} key={toast.id}>
-          <span className="toast-dot" />
+        <div className={`toast toast-${toast.tone}`} key={toast.id} role="status">
           {toast.message}
         </div>
       )}

@@ -13,7 +13,7 @@ import {
   type RecoveryOutcome,
   type RecoveryStep,
 } from '../identity';
-import { Card, Countdown, Empty, Hash, KeyValue, Pill, StepList, CheckMark } from '../components';
+import { Countdown, Empty, Hash, Row, Rows, ShamirPlot, Stage, StepList, plotCaption } from '../components';
 
 const STEPS = [
   { id: 'request', label: 'Ambil share yang disetujui', detail: 'k guardian acak dari yang menyetujui tiket' },
@@ -140,7 +140,7 @@ export function RecoveryScreen({
 
   if (!identity) {
     return (
-      <Empty title="Belum ada identitas">
+      <Empty title="Belum ada identitas.">
         Terbitkan identitas dulu. Pemulihan bekerja dengan merekonstruksi secret dari share yang tersebar.
       </Empty>
     );
@@ -270,117 +270,63 @@ export function RecoveryScreen({
     }
   }
 
-  if (result) {
-    return (
-      <div className="stack">
-        <Card className="success-card">
-          <div className="success-head">
-            <span className="success-mark">
-              <CheckMark size={26} />
-            </span>
-            <div>
-              <h2>Akun dipulihkan</h2>
-              <p className="muted">
-                Auth key dirotasi ke kunci baru, versi dokumen naik ke {result.document.version}. Kunci lama sudah
-                tidak berlaku di semua aplikasi.
-              </p>
-            </div>
-            <Pill tone="ok">v{result.document.version}</Pill>
-          </div>
-          <div className="kv-grid">
-            <KeyValue label="Auth key baru">
-              <Hash value={result.document.authKey} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Recovery key baru">
-              <Hash value={result.document.recoveryKey} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Share root baru">
-              <Hash value={result.document.shareRoot} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Transaksi">
-              <Hash value={result.txHash} head={10} tail={6} />
-            </KeyValue>
-          </div>
-          <p className="footnote">
-            Set share baru sudah disegel ke guardian sebelum halaman ini tampil. Tanpa share, pemulihan berikutnya
-            tidak mungkin.
-          </p>
-        </Card>
+  const indexOf = (id: string) => Number(id.replace(/\D/g, '')) || 0;
 
-        <Card
-          title="Share set baru"
-          subtitle="Secret lama sudah tidak dipakai. Set baru sudah tersebar otomatis dengan root yang tercatat di dokumen."
+  if (result) {
+    const k = result.identity.threshold;
+    return (
+      <div className="screen">
+        <Stage
+          tone="ok"
+          title="Akun dipulihkan"
+          lead={`Auth key dirotasi ke kunci baru dan dokumen naik ke versi ${result.document.version}. Kunci lama dan sesi yang dibukanya sudah ditolak di semua aplikasi.`}
+          work={
+            <ShamirPlot
+              n={result.identity.shareCount}
+              k={k}
+              held={Array.from({ length: k }, (_, index) => index + 1)}
+              caption="Kurva lama sudah dipakai sekali. Set share baru dibuat dari secret baru dan sudah disegel ke guardian."
+            />
+          }
         >
-          <div className="grid three">
-            <div className="metric">
-              <span className="metric-label">Share tersegel</span>
-              <span className="metric-value">{result.identity.shareCount}</span>
-              <span className="metric-note">satu per guardian, acak</span>
-            </div>
-            <div className="metric">
-              <span className="metric-label">Threshold</span>
-              <span className="metric-value">
-                {result.identity.threshold}-of-{result.identity.shareCount}
-              </span>
-              <span className="metric-note">berlaku untuk pemulihan berikutnya</span>
-            </div>
-            <div className="metric">
-              <span className="metric-label">Set lama</span>
-              <span className="metric-value">mati</span>
-              <span className="metric-note">root lama tidak lagi cocok</span>
-            </div>
-          </div>
           <div className="actions">
             <button className="btn btn-primary" onClick={goAuth}>
               Lanjut ke autentikasi
             </button>
           </div>
-        </Card>
+        </Stage>
+        <Rows title="Yang berubah di registry">
+          <Row mark="ok" name="Auth key baru" value={<Hash value={result.document.authKey} />} />
+          <Row mark="ok" name="Recovery key baru" value={<Hash value={result.document.recoveryKey} />} />
+          <Row mark="ok" name="Share root baru" note={`${result.identity.shareCount} share tersegel, ambang ${k}-of-${result.identity.shareCount}`} value={<Hash value={result.document.shareRoot} />} />
+          <Row mark="off" name="Set share lama" note="root lama tidak cocok lagi dengan dokumen" value="mati" />
+          <Row mark="none" name="Transaksi" value={<Hash value={result.txHash} />} />
+        </Rows>
       </div>
     );
   }
 
-  return (
-    <div className="stack">
-      {!owner.authPrivateKey && !isPending && (
-        <div className="banner banner-warn">
-          <div>
-            <strong>Perangkat hilang.</strong> Mulai permintaan pemulihan, bacakan kode tiketnya ke guardian, dan setelah{' '}
-            {owner.threshold} guardian menyetujui, share terenkripsi dikirim ke perangkat ini.
-          </div>
-        </div>
-      )}
+  const approvals = ticket?.approvals ?? [];
 
+  return (
+    <div className="screen">
       {foreign && (
-        <Card
-          title="Ada permintaan pemulihan yang bukan dari perangkat ini"
-          subtitle="Selama permintaan ini terbuka, permintaan baru ditolak. Siapa pun bisa membukanya, tapi hanya recovery key yang bisa mengeksekusinya."
-          action={<Pill tone="danger">request #{foreign.requestId}</Pill>}
-        >
-          <div className="kv-grid">
-            <KeyValue label="Auth key yang diminta">
-              <Hash value={foreign.newAuthKey} head={10} tail={6} />
-            </KeyValue>
-            <KeyValue label="Kedaluwarsa">
-              <span className="mono">{new Date(foreign.expiresAt * 1000).toLocaleString('id-ID')}</span>
-            </KeyValue>
-          </div>
-          {owner.authPrivateKey ? (
-            <div className="actions">
-              <button className="btn btn-danger" onClick={cancelForeignByAuth} disabled={busy !== null}>
-                {busy === 'cancel' ? 'Membatalkan…' : 'Batalkan dengan auth key perangkat ini'}
-              </button>
-            </div>
-          ) : claim ? (
-            <>
-              <div className="did-block">
-                <span className="label">Kode verifikasi tiket (bacakan ke guardian)</span>
-                <span className="mono metric-value">{claim.ticketCode}</span>
+        <section className="band band-danger">
+          <div className="band-copy">
+            <h2>Ada permintaan pemulihan yang bukan dari perangkat ini</h2>
+            <p>
+              Request #{foreign.requestId} meminta auth key {' '}
+              <Hash value={foreign.newAuthKey} head={8} tail={4} /> dan kedaluwarsa{' '}
+              {new Date(foreign.expiresAt * 1000).toLocaleString('id-ID')}. Selama terbuka, permintaan baru ditolak.
+              Siapa pun bisa membukanya, tapi hanya recovery key yang bisa mengeksekusinya.
+            </p>
+            {owner.authPrivateKey ? (
+              <div className="actions">
+                <button className="btn btn-danger" onClick={cancelForeignByAuth} disabled={busy !== null}>
+                  {busy === 'cancel' ? 'Membatalkan…' : 'Batalkan dengan auth key perangkat ini'}
+                </button>
               </div>
-              <p className="muted">
-                Persetujuan {foreignTicket?.approvals.length ?? 0}/{owner.threshold}
-                {foreignTicket?.approvals.length ? ` · ${foreignTicket.approvals.join(', ')}` : ''}
-              </p>
+            ) : claim ? (
               <div className="actions">
                 <button
                   className="btn btn-danger"
@@ -389,87 +335,89 @@ export function RecoveryScreen({
                 >
                   {busy === 'cancel' ? 'Membatalkan…' : 'Rekonstruksi recovery key & batalkan'}
                 </button>
+                <span className="hint">
+                  Persetujuan {foreignTicket?.approvals.length ?? 0}/{owner.threshold}
+                  {foreignTicket?.approvals.length ? ` · ${foreignTicket.approvals.join(', ')}` : ''}
+                </span>
               </div>
-            </>
-          ) : (
-            <div className="actions">
-              <button className="btn btn-primary" onClick={claimForeign} disabled={busy !== null}>
-                Batalkan lewat guardian (recovery key)
-              </button>
-              <span className="hint">
-                Atau tunggu sampai kedaluwarsa, setelah itu permintaan baru bisa dibuka.
-              </span>
+            ) : (
+              <div className="actions">
+                <button className="btn btn-primary" onClick={claimForeign} disabled={busy !== null}>
+                  Batalkan lewat guardian (recovery key)
+                </button>
+                <span className="hint">Atau tunggu sampai kedaluwarsa.</span>
+              </div>
+            )}
+          </div>
+          {claim && (
+            <div className="band-code">
+              <span className="band-label">Bacakan ke guardian</span>
+              <span className="code-big">{claim.ticketCode}</span>
             </div>
           )}
-        </Card>
+        </section>
       )}
 
       {stale && (
-        <div className="banner banner-warn">
-          <div>
-            <strong>Permintaan ini sudah tidak berlaku.</strong> Dibatalkan atau melewati batas waktu eksekusi.
+        <section className="band band-warn">
+          <div className="band-copy">
+            <h2>Permintaan ini sudah tidak berlaku.</h2>
+            <p>Dibatalkan atau melewati batas waktu eksekusi. Mulai permintaan baru.</p>
+            <div className="actions">
+              <button className="btn btn-primary" onClick={startOver}>
+                Mulai ulang
+              </button>
+            </div>
           </div>
-          <button className="btn btn-small btn-primary" onClick={startOver}>
-            Mulai ulang
-          </button>
-        </div>
+        </section>
       )}
 
-      <Card
-        title="Permintaan pemulihan"
-        subtitle="Dua fase: permintaan terbuka untuk siapa saja, share hanya keluar setelah k guardian menyetujui tiket perangkat ini, eksekusi butuh tanda tangan recovery key."
-        action={
-          isPending ? (
-            ready ? (
-              <Pill tone="accent">siap dieksekusi</Pill>
-            ) : (
-              <Pill tone="warn">menunggu timelock</Pill>
-            )
-          ) : (
-            <Pill>idle</Pill>
-          )
-        }
-      >
-        {!isPending ? (
-          <>
-            <div className="config">
-              <label className="field">
-                <span>Ambang set baru (k)</span>
-                <select
-                  value={threshold}
-                  disabled={busy !== null}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    setThreshold(next);
-                    if (next > shareCount) setShareCount(next);
-                  }}
-                >
-                  {[2, 3, 4].map((value) => (
-                    <option key={value} value={value}>
-                      {value} share
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Total share baru (n)</span>
-                <select
-                  value={shareCount}
-                  disabled={busy !== null}
-                  onChange={(event) => setShareCount(Number(event.target.value))}
-                >
-                  {[3, 4, 5].map((value) => (
-                    <option key={value} value={value} disabled={value < threshold}>
-                      {value} guardian
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <p className="muted recovery-copy">
-              Sistem membuat kunci autentikasi baru dan recovery secret baru di perangkat ini, lalu menyegel share-nya
-              untuk guardian. Registry hanya menerima alamat publik dan root share. Eksekusi menunggu timelock
-              {delaySeconds !== null ? ` ${delaySeconds} detik` : ''} — jendela pembatalan untuk kunci lama.
+      {!isPending ? (
+        <>
+          <Stage
+            title={owner.authPrivateKey ? 'Pulihkan tanpa pihak ketiga.' : 'Kehilangan perangkat?'}
+            lead={`Perangkat ini membuat kunci baru dan recovery secret baru, lalu membuka permintaan on-chain. Setelah ${owner.threshold} guardian menyetujui, share lama dikirim ke sini dan secret direkonstruksi di browser. Eksekusi menunggu timelock${delaySeconds !== null ? ` ${delaySeconds} detik` : ''}, jendela bagi kunci lama untuk membatalkan.`}
+            work={
+              <ShamirPlot
+                n={owner.shareCount}
+                k={owner.threshold}
+                held={[]}
+                caption={plotCaption(owner.threshold, 0)}
+              />
+            }
+          >
+            <p className="sentence">
+              Set share baru:{' '}
+              <select
+                aria-label="Ambang set baru (k)"
+                value={threshold}
+                disabled={busy !== null}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  setThreshold(next);
+                  if (next > shareCount) setShareCount(next);
+                }}
+              >
+                {[2, 3, 4].map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>{' '}
+              dari{' '}
+              <select
+                aria-label="Total share baru (n)"
+                value={shareCount}
+                disabled={busy !== null}
+                onChange={(event) => setShareCount(Number(event.target.value))}
+              >
+                {[3, 4, 5].map((value) => (
+                  <option key={value} value={value} disabled={value < threshold}>
+                    {value}
+                  </option>
+                ))}
+              </select>{' '}
+              guardian.
             </p>
             <div className="actions">
               <button className="btn btn-primary" onClick={start} disabled={busy !== null || Boolean(foreign)}>
@@ -477,102 +425,68 @@ export function RecoveryScreen({
               </button>
               {foreign && <span className="hint">Selesaikan permintaan asing di atas dulu.</span>}
             </div>
-          </>
-        ) : (
-          <>
-            <div className="recovery-meta">
-              <div>
-                <span className="label">Request</span>
-                <span className="mono">#{pending?.requestId}</span>
-              </div>
-              <div>
-                <span className="label">Kunci baru</span>
-                <Hash value={pending?.newAuthAddress ?? ''} head={10} tail={6} />
-              </div>
-              <div>
-                <span className="label">Transaksi</span>
-                <Hash value={pending?.initiateTx ?? ''} head={10} tail={6} />
-              </div>
-            </div>
-            {!ready && pending && <Countdown from={pending.initiatedAt} to={pending.executeAfter} />}
-            {ready && (
-              <p className="ready-note">
-                Timelock selesai. Minta share dari jaringan, rekonstruksi secret di browser, lalu tanda tangani
-                rotasi.
-              </p>
-            )}
-            <div className="actions">
-              {confirmCancel ? (
-                <div className="confirm">
-                  <span>Batalkan dengan auth key di perangkat ini?</span>
-                  <button className="btn btn-small btn-danger" onClick={cancel} disabled={busy !== null}>
-                    {busy === 'cancel' ? 'Membatalkan…' : 'Ya, batalkan'}
-                  </button>
-                  <button className="btn btn-small btn-ghost" onClick={() => setConfirmCancel(false)}>
-                    Tidak
-                  </button>
-                </div>
-              ) : (
-                <button
-                  className="btn btn-small btn-ghost"
-                  onClick={() => setConfirmCancel(true)}
-                  disabled={!owner.authPrivateKey || busy !== null}
-                >
-                  Batalkan permintaan
-                </button>
-              )}
-            </div>
-          </>
-        )}
-        {error && <p className="error-box">{error}</p>}
-      </Card>
+            {error && <p className="error-box">{error}</p>}
+          </Stage>
 
-      {isPending && (
-        <div className="grid two">
-          <Card
-            title="Kumpulkan share"
-            subtitle={`Bacakan kode ini ke guardian lewat jalur lain (telepon, tatap muka). Setelah ${owner.threshold} guardian menyetujui, jaringan memilih ${owner.threshold} di antaranya secara acak dan membungkus ulang share-nya ke kunci transport perangkat ini.`}
-            action={
-              approved ? (
-                <Pill tone="ok">disetujui</Pill>
+          <Rows title="Kenapa tidak bisa dicuri">
+            <Row mark="accent" name="k − 1 share" note="setiap nilai secret masih mungkin; kurvanya belum tunggal" value="nol informasi" />
+            <Row mark="accent" name="k share" note="interpolasi Lagrange, hanya di perangkat yang memegang kunci transport tiket" value="secret utuh" />
+            <Row mark="accent" name="Permintaan terbuka untuk siapa saja" note="membukanya tidak mengubah apa pun; eksekusi butuh tanda tangan recovery key" value="aman" />
+            <Row mark="accent" name="Timelock dan kedaluwarsa" note="kunci lama bisa membatalkan, permintaan sampah tidak mengunci DID selamanya" value={delaySeconds !== null ? `${delaySeconds} s` : '—'} />
+          </Rows>
+        </>
+      ) : (
+        <>
+          <section className="band band-accent did-block">
+            <div className="band-code">
+              <span className="band-label">Kode verifikasi tiket</span>
+              {pending?.ticketCode ? (
+                <span className="code-big metric-value">{pending.ticketCode}</span>
               ) : (
-                <Pill tone="warn">
-                  {ticket?.approvals.length ?? 0}/{owner.threshold} guardian
-                </Pill>
-              )
-            }
-          >
-            {pending?.ticketCode ? (
-              <div className="did-block">
-                <span className="label">Kode verifikasi tiket</span>
-                <span className="mono metric-value">{pending.ticketCode}</span>
-              </div>
-            ) : (
-              <div className="actions">
-                <button className="btn btn-small btn-primary" onClick={makeTicket} disabled={busy !== null}>
+                <button className="btn btn-light" onClick={makeTicket} disabled={busy !== null}>
                   Buat tiket share
                 </button>
-              </div>
-            )}
-            <div className="grid three">
-              <div className="metric">
-                <span className="metric-label">Persetujuan</span>
-                <span className="metric-value">
-                  {ticket?.approvals.length ?? 0}/{owner.threshold}
+              )}
+              <span className="band-note">Bacakan lewat telepon atau tatap muka. Guardian hanya menyetujui kode yang sama persis.</span>
+            </div>
+            <div className="band-side">
+              <div className="band-figure">
+                <span className="band-big">
+                  {approvals.length}/{owner.threshold}
                 </span>
-                <span className="metric-note">{ticket?.approvals.join(', ') || 'menunggu guardian'}</span>
+                <span className="band-label">{approved ? 'guardian sudah setuju' : 'guardian setuju'}</span>
               </div>
-              <div className="metric">
-                <span className="metric-label">Envelope</span>
-                <span className="metric-value">tersegel</span>
-                <span className="metric-note">hanya bisa dibuka perangkat ini</span>
-              </div>
-              <div className="metric">
-                <span className="metric-label">Share ke server</span>
-                <span className="metric-value">0</span>
-                <span className="metric-note">server hanya memindahkan ciphertext</span>
+              <div className="band-figure">
+                {!ready && pending ? (
+                  <Countdown from={pending.initiatedAt} to={pending.executeAfter} />
+                ) : (
+                  <>
+                    <span className="band-big">selesai</span>
+                    <span className="band-label">timelock</span>
+                  </>
+                )}
               </div>
             </div>
+          </section>
+
+          <Stage
+            level={2}
+            title={approved ? 'Share siap dibuka di sini.' : `Menunggu ${owner.threshold - approvals.length} guardian lagi.`}
+            lead={
+              approved
+                ? 'Jaringan memilih share secara acak dari guardian yang setuju dan membungkusnya ke kunci transport perangkat ini. Server hanya memindahkan ciphertext.'
+                : `Setiap persetujuan menambah satu titik. Dengan ${owner.threshold} titik kurvanya jadi tunggal dan recovery key bisa dihitung ulang.`
+            }
+            work={
+              <ShamirPlot
+                n={owner.shareCount}
+                k={owner.threshold}
+                held={approvals.map(indexOf).filter(Boolean)}
+                labels={Array.from({ length: owner.shareCount }, (_, index) => `g${index + 1}`)}
+                caption={plotCaption(owner.threshold, approvals.length)}
+              />
+            }
+          >
             <div className="actions">
               <button
                 className="btn btn-primary"
@@ -581,61 +495,37 @@ export function RecoveryScreen({
               >
                 {busy === 'execute' ? 'Memulihkan…' : 'Ambil share, rekonstruksi & pulihkan'}
               </button>
-              {!ready && <span className="hint">Tombol aktif setelah timelock selesai.</span>}
-              {ready && !approved && (
-                <span className="hint">Menunggu {owner.threshold} guardian menyetujui tiket.</span>
+              {confirmCancel ? (
+                <span className="confirm">
+                  Batalkan dengan auth key?
+                  <button className="btn btn-danger" onClick={cancel} disabled={busy !== null}>
+                    {busy === 'cancel' ? 'Membatalkan…' : 'Ya, batalkan'}
+                  </button>
+                  <button className="btn" onClick={() => setConfirmCancel(false)}>
+                    Tidak
+                  </button>
+                </span>
+              ) : (
+                <button className="btn" onClick={() => setConfirmCancel(true)} disabled={!owner.authPrivateKey || busy !== null}>
+                  Batalkan permintaan
+                </button>
               )}
             </div>
+            {!ready && <p className="hint">Tombol aktif setelah timelock selesai dan {owner.threshold} guardian setuju.</p>}
+            {ready && !approved && <p className="hint">Timelock selesai. Menunggu {owner.threshold} guardian menyetujui tiket.</p>}
+            {error && <p className="error-box">{error}</p>}
             {step && <StepList steps={STEPS} current={step} errorAt={error ? step : null} />}
-          </Card>
+          </Stage>
 
-          <Card title="Material baru" subtitle="Disiapkan di perangkat sebelum eksekusi.">
-            <div className="kv-grid single">
-              <KeyValue label="Auth key baru">
-                <Hash value={pending?.newAuthAddress ?? ''} head={10} tail={6} />
-              </KeyValue>
-              <KeyValue label="Recovery key baru">
-                <Hash value={pending?.newRecoveryAddress ?? ''} head={10} tail={6} />
-              </KeyValue>
-              <KeyValue label="Share root baru">
-                <Hash value={pending?.newShareRoot ?? ''} head={10} tail={6} />
-              </KeyValue>
-              <KeyValue label="Threshold baru">
-                <span className="mono">
-                  {pending?.newThreshold}-of-{pending?.newShareCount}
-                </span>
-              </KeyValue>
-              <KeyValue label="Envelope baru">
-                <span className="mono">{pending?.newEnvelopes.length ?? 0} tersegel</span>
-              </KeyValue>
-            </div>
-            <p className="footnote">
-              Envelope baru sudah disegel ke guardian dan baru dikirim setelah rotasi, karena root-nya harus cocok
-              dengan dokumen yang baru.
-            </p>
-          </Card>
-        </div>
-      )}
-
-      {!isPending && (
-        <Card title="Kenapa k-of-n" subtitle="Apa yang bisa dan tidak bisa dilakukan penyerang.">
-          <div className="grid two">
-            <div className="fact">
-              <h3>k − 1 share</h3>
-              <p className="muted">
-                Tidak memberi informasi tentang secret: setiap nilai secret tetap mungkin untuk setiap kombinasi
-                share yang kurang dari ambang.
-              </p>
-            </div>
-            <div className="fact">
-              <h3>k share atau lebih</h3>
-              <p className="muted">
-                Cukup untuk interpolasi polinomial dan membentuk kembali recovery key — hanya di perangkat yang
-                menjalankan rekonstruksi.
-              </p>
-            </div>
-          </div>
-        </Card>
+          <Rows title="Disiapkan di perangkat sebelum eksekusi">
+            <Row mark="none" name="Request" value={`#${pending?.requestId}`} />
+            <Row mark="none" name="Transaksi permintaan" value={<Hash value={pending?.initiateTx ?? ''} />} />
+            <Row mark="accent" name="Auth key baru" value={<Hash value={pending?.newAuthAddress ?? ''} />} />
+            <Row mark="accent" name="Recovery key baru" value={<Hash value={pending?.newRecoveryAddress ?? ''} />} />
+            <Row mark="accent" name="Share root baru" note={`${pending?.newEnvelopes.length ?? 0} envelope tersegel, dikirim setelah rotasi`} value={<Hash value={pending?.newShareRoot ?? ''} />} />
+            <Row mark="none" name="Ambang baru" value={`${pending?.newThreshold}-of-${pending?.newShareCount}`} />
+          </Rows>
+        </>
       )}
     </div>
   );

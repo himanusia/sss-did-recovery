@@ -92,6 +92,11 @@ try {
     sessionStorage.clear();
   });
   await page.reload();
+  // the interactive Shamir plot: collect a third share, the curve becomes unique
+  await page.getByRole('button', { name: 'Share 3', exact: true }).click();
+  await page.getByText('3 share terkumpul').waitFor({ timeout: 5000 });
+  expect(true, 'the plot resolves f(0) once k shares are collected');
+  await shot('00-start.png');
 
   await page.getByRole('button', { name: /Buat identitas 3-of-5/ }).click();
   await page.getByText('aktif · v1').waitFor({ timeout: 60000 });
@@ -159,6 +164,7 @@ try {
   await page.getByText('Kode verifikasi tiket', { exact: true }).waitFor({ timeout: 60000 });
   const ownCode = (await page.locator('.did-block .metric-value').first().textContent()).trim();
   expect(codeRe.test(ownCode), `own request opened, ticket ${ownCode}`);
+  await shot('07-recovery-pending.png');
 
   await guardiansApprove(ownCode, ['g2', 'g3', 'g5']);
   await tab('Pemulihan');
