@@ -161,21 +161,18 @@ export function IdentityScreen({
         <Card title="Kenapa dipisah" className="explain">
           <div className="grid three">
             <div className="explain-item">
-              <span className="explain-num">01</span>
-              <h3>Kunci autentikasi</h3>
+                            <h3>Kunci autentikasi</h3>
               <p className="muted">
                 Dipakai menandatangani challenge login. Boleh hilang tanpa ikut menghilangkan identitas.
               </p>
             </div>
             <div className="explain-item">
-              <span className="explain-num">02</span>
               <h3>Recovery secret</h3>
               <p className="muted">
                 Rahasia terpisah, dipecah dengan Shamir. Tidak ada satu perangkat pun yang menyimpan utuh.
               </p>
             </div>
             <div className="explain-item">
-              <span className="explain-num">03</span>
               <h3>Commitment on-chain</h3>
               <p className="muted">
                 Registry hanya menyimpan root share dan alamat recovery key, bukan share atau secret.

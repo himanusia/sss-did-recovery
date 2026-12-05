@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Wallet, getBytes } from 'ethers';
 import { api, ApiError, type Challenge, type Session } from '../api';
 import type { Store } from '../identity';
-import { Card, Empty, Hash, KeyValue, Pill, short } from '../components';
+import { Card, CheckMark, Empty, Hash, KeyValue, Pill, short } from '../components';
 
 interface AppSession {
   session: Session;
@@ -124,7 +124,7 @@ export function AuthScreen({
           <Hash value={identity.did} head={22} tail={10} />
         </div>
         <p className="muted">
-          Satu DID, dua aplikasi. Setiap challenge terikat ke <span className="mono">app</span>, chain, dan
+          Setiap challenge terikat ke <span className="mono">app</span>, chain, dan
           alamat registry, jadi signature untuk satu aplikasi tidak bisa dipakai di aplikasi lain.
         </p>
       </div>
@@ -228,22 +228,30 @@ export function AuthScreen({
       <Card title="Yang diverifikasi server" subtitle="Empat pemeriksaan sebelum sesi diterbitkan; semua lulus untuk sesi di atas.">
         <div className="grid four">
           <div className="verify-item">
-            <span className="verify-num">✓ 1</span>
+            <span className="verify-num">
+              <CheckMark size={20} />
+            </span>
             <strong>DID terdaftar</strong>
             <span className="muted">resolusi dokumen dari registry</span>
           </div>
           <div className="verify-item">
-            <span className="verify-num">✓ 2</span>
+            <span className="verify-num">
+              <CheckMark size={20} />
+            </span>
             <strong>Signature valid</strong>
             <span className="muted">ecrecover terhadap auth key aktif</span>
           </div>
           <div className="verify-item">
-            <span className="verify-num">✓ 3</span>
+            <span className="verify-num">
+              <CheckMark size={20} />
+            </span>
             <strong>Nonce baru</strong>
             <span className="muted">sekali pakai, kedaluwarsa 120 detik</span>
           </div>
           <div className="verify-item">
-            <span className="verify-num">✓ 4</span>
+            <span className="verify-num">
+              <CheckMark size={20} />
+            </span>
             <strong>Domain cocok</strong>
             <span className="muted">app id + chain + registry</span>
           </div>

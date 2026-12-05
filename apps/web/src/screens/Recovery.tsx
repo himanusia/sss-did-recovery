@@ -13,7 +13,7 @@ import {
   type RecoveryOutcome,
   type RecoveryStep,
 } from '../identity';
-import { Card, Countdown, Empty, Hash, KeyValue, Pill, StepList } from '../components';
+import { Card, Countdown, Empty, Hash, KeyValue, Pill, StepList, CheckMark } from '../components';
 
 const STEPS = [
   { id: 'request', label: 'Ambil share yang disetujui', detail: 'k guardian acak dari yang menyetujui tiket' },
@@ -275,7 +275,9 @@ export function RecoveryScreen({
       <div className="stack">
         <Card className="success-card">
           <div className="success-head">
-            <span className="success-mark">✓</span>
+            <span className="success-mark">
+              <CheckMark size={26} />
+            </span>
             <div>
               <h2>Akun dipulihkan</h2>
               <p className="muted">
