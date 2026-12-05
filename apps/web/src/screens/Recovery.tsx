@@ -13,7 +13,7 @@ import {
   type RecoveryOutcome,
   type RecoveryStep,
 } from '../identity';
-import { Box, Countdown, Empty, Flash, Hash, PageHead, Pill, Props, ShamirPlot, StepList, Track, plotCaption } from '../components';
+import { Copies, Countdown, Empty, Flash, Hash, PageHead, Pill, Props, Sheet, StepList, guardianIndex } from '../components';
 
 const STEPS = [
   { id: 'request', label: 'Ambil share yang disetujui', detail: 'k guardian acak dari yang menyetujui tiket' },
@@ -140,9 +140,7 @@ export function RecoveryScreen({
 
   if (!identity) {
     return (
-      <Empty title="Belum ada identitas">
-        Terbitkan identitas dulu. Pemulihan bekerja dengan merekonstruksi secret dari share yang tersebar.
-      </Empty>
+      <Empty title="Belum ada identitas">Buat identitas dulu. Pemulihan membentuk ulang recovery secret dari lembar guardian.</Empty>
     );
   }
 
@@ -270,108 +268,72 @@ export function RecoveryScreen({
     }
   }
 
-  const indexOf = (id: string) => Number(id.replace(/\D/g, '')) || 0;
 
   if (result) {
     const k = result.identity.threshold;
     return (
       <>
         <PageHead
-          title="Pemulihan akun"
+          title="Akun dipulihkan"
+          description={`Kunci lama dicabut di semua aplikasi. Dokumen sekarang versi ${result.document.version}.`}
           actions={
             <button className="btn btn-primary" onClick={goAuth}>
-              Lanjut ke autentikasi
+              Masuk ke aplikasi
             </button>
           }
         />
-        <div className="flash flash-ok" role="status">
-          <div className="flash-body">
-            <h2 className="flash-title">Akun dipulihkan</h2>
-            Auth key dirotasi dan dokumen naik ke versi {result.document.version}. Kunci lama dan sesi yang dibukanya sudah
-            ditolak di semua aplikasi.
-          </div>
-        </div>
-        <div className="layout">
-          <div className="col">
-            <Box title="Perubahan di registry" meta={<span>transaksi <Hash value={result.txHash} /></span>} flush>
-              <Props
-                rows={[
-                  ['authKey baru', <Hash value={result.document.authKey} head={12} tail={8} />],
-                  ['recoveryKey baru', <Hash value={result.document.recoveryKey} head={12} tail={8} />],
-                  ['shareRoot baru', <Hash value={result.document.shareRoot} head={12} tail={8} />],
-                  ['threshold', <code>{k}-of-{result.identity.shareCount}</code>],
-                  ['version', <code>{result.document.version}</code>],
-                  ['set share lama', <Pill tone="danger">tidak berlaku</Pill>],
-                ]}
-              />
-            </Box>
-          </div>
-          <aside className="side">
-            <Box title="Kurva yang dipakai">
-              <ShamirPlot n={result.identity.shareCount} k={k} held={Array.from({ length: k }, (_, index) => index + 1)} />
-              <p className="note">{k} share membentuk kurva tunggal. Set baru dibuat dari secret baru dan sudah disegel ke guardian.</p>
-            </Box>
-          </aside>
-        </div>
+        <Sheet title="Lembar baru" aside={<span className="muted">set lama tidak berlaku</span>}>
+          <Copies n={result.identity.shareCount} state={() => 'sealed'} />
+          <p className="note">{k} lembar mana pun cukup untuk pemulihan berikutnya.</p>
+        </Sheet>
+        <Sheet title="Perubahan di registry">
+          <Props
+            rows={[
+              ['Auth key baru', <Hash value={result.document.authKey} head={12} tail={8} />],
+              ['Recovery key baru', <Hash value={result.document.recoveryKey} head={12} tail={8} />],
+              ['Share root baru', <Hash value={result.document.shareRoot} head={12} tail={8} />],
+              ['Transaksi', <Hash value={result.txHash} head={12} tail={8} />],
+            ]}
+          />
+        </Sheet>
       </>
     );
   }
 
   const approvals = ticket?.approvals ?? [];
-  const stages: { label: string; note?: string; state: 'done' | 'active' | 'idle' | 'error' }[] = [
-    { label: 'Permintaan on-chain', note: pending ? `request #${pending.requestId}` : undefined, state: pending ? 'done' : 'active' },
-    { label: 'Tiket share', note: pending?.ticketCode ?? undefined, state: pending?.ticketCode ? 'done' : pending ? 'active' : 'idle' },
-    {
-      label: 'Persetujuan guardian',
-      note: pending ? `${approvals.length}/${owner.threshold}` : undefined,
-      state: approved ? 'done' : pending?.ticketCode ? 'active' : 'idle',
-    },
-    { label: 'Timelock', note: pending ? (ready ? 'selesai' : 'berjalan') : delaySeconds !== null ? `${delaySeconds} s` : undefined, state: ready ? 'done' : pending ? 'active' : 'idle' },
-    { label: 'Rekonstruksi & rotasi', state: busy === 'execute' ? 'active' : 'idle' },
-  ];
+  const back = new Set(approvals.map(guardianIndex));
 
   return (
     <>
-      <PageHead
-        title="Pemulihan akun"
-        description={`Kumpulkan ${owner.threshold} dari ${owner.shareCount} share lewat guardian, rekonstruksi recovery secret di browser, lalu rotasi kunci on-chain.`}
-      />
-
       {foreign && (
         <div className="flash flash-danger" role="alert">
           <div className="flash-body">
             <h2 className="flash-title">Ada permintaan pemulihan yang bukan dari perangkat ini</h2>
             <p>
-              Request #{foreign.requestId} meminta auth key <Hash value={foreign.newAuthKey} head={8} tail={4} />, kedaluwarsa{' '}
-              {new Date(foreign.expiresAt * 1000).toLocaleString('id-ID')}. Selama terbuka, permintaan baru ditolak. Siapa pun
-              bisa membukanya, tapi hanya recovery key yang bisa mengeksekusinya.
+              Request #{foreign.requestId} meminta auth key <Hash value={foreign.newAuthKey} head={8} tail={4} />. Selama terbuka,
+              permintaan baru ditolak.
             </p>
             {claim && (
               <p className="flash-code">
-                Kode tiket untuk guardian: <code className="code-lg">{claim.ticketCode}</code>
-                <span className="fg-muted">
-                  {' '}
-                  · persetujuan {foreignTicket?.approvals.length ?? 0}/{owner.threshold}
-                  {foreignTicket?.approvals.length ? ` (${foreignTicket.approvals.join(', ')})` : ''}
+                Kode untuk guardian <code className="code-inline">{claim.ticketCode}</code>
+                <span className="muted">
+                  {foreignTicket?.approvals.length ?? 0} dari {owner.threshold} lembar kembali
                 </span>
               </p>
             )}
             <div className="actions">
               {owner.authPrivateKey ? (
-                <button className="btn btn-danger-solid" onClick={cancelForeignByAuth} disabled={busy !== null}>
+                <button className="btn btn-danger" onClick={cancelForeignByAuth} disabled={busy !== null}>
                   {busy === 'cancel' ? 'Membatalkan…' : 'Batalkan dengan auth key perangkat ini'}
                 </button>
               ) : claim ? (
-                <button className="btn btn-danger-solid" onClick={cancelForeignByRecovery} disabled={!foreignTicket?.ready || busy !== null}>
+                <button className="btn btn-danger" onClick={cancelForeignByRecovery} disabled={!foreignTicket?.ready || busy !== null}>
                   {busy === 'cancel' ? 'Membatalkan…' : 'Rekonstruksi recovery key & batalkan'}
                 </button>
               ) : (
-                <>
-                  <button className="btn" onClick={claimForeign} disabled={busy !== null}>
-                    Batalkan lewat guardian (recovery key)
-                  </button>
-                  <span className="fg-muted">atau tunggu sampai kedaluwarsa</span>
-                </>
+                <button className="btn" onClick={claimForeign} disabled={busy !== null}>
+                  Batalkan lewat guardian (recovery key)
+                </button>
               )}
             </div>
           </div>
@@ -382,190 +344,139 @@ export function RecoveryScreen({
         <Flash
           tone="warn"
           actions={
-            <button className="btn btn-sm" onClick={startOver}>
+            <button className="btn" onClick={startOver}>
               Mulai ulang
             </button>
           }
         >
-          <strong>Permintaan ini sudah tidak berlaku.</strong> Dibatalkan atau melewati batas waktu eksekusi.
+          Permintaan ini sudah dibatalkan atau kedaluwarsa.
         </Flash>
       )}
-      {error && <Flash tone="danger">{error}</Flash>}
-
-      <Box flush>
-        <Track stages={stages} />
-      </Box>
 
       {!isPending ? (
-        <div className="layout">
-          <div className="col">
-            <Box title="Mulai permintaan pemulihan">
-              <div className="form-row">
-                <label className="field">
-                  <span>Ambang set baru (k)</span>
-                  <select
-                    name="newThreshold"
-                    value={threshold}
-                    disabled={busy !== null}
-                    onChange={(event) => {
-                      const next = Number(event.target.value);
-                      setThreshold(next);
-                      if (next > shareCount) setShareCount(next);
-                    }}
-                  >
-                    {[2, 3, 4].map((value) => (
-                      <option key={value} value={value}>
-                        {value} share
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Jumlah guardian baru (n)</span>
-                  <select name="newShareCount" value={shareCount} disabled={busy !== null} onChange={(event) => setShareCount(Number(event.target.value))}>
-                    {[3, 4, 5].map((value) => (
-                      <option key={value} value={value} disabled={value < threshold}>
-                        {value} guardian
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="note">
-                Perangkat ini membuat auth key baru dan recovery secret baru, lalu membuka permintaan on-chain. Registry hanya
-                menerima alamat publik dan root share. Eksekusi menunggu timelock
-                {delaySeconds !== null ? ` ${delaySeconds} detik` : ''}, jendela bagi kunci lama untuk membatalkan.
-              </p>
-              <div className="actions">
-                <button className="btn btn-primary" onClick={start} disabled={busy !== null || Boolean(foreign)}>
-                  {busy === 'start' ? 'Membuka permintaan…' : 'Mulai permintaan pemulihan'}
-                </button>
-                {foreign && <span className="fg-muted">Selesaikan permintaan asing di atas dulu.</span>}
-              </div>
-            </Box>
-          </div>
-          <aside className="side">
-            <Box title="Kenapa aman" flush>
-              <ul className="list">
-                <li>
-                  <strong>k − 1 share</strong>
-                  <span>tidak memberi informasi apa pun tentang secret</span>
-                </li>
-                <li>
-                  <strong>Permintaan terbuka untuk siapa saja</strong>
-                  <span>eksekusi tetap butuh tanda tangan recovery key</span>
-                </li>
-                <li>
-                  <strong>Timelock + kedaluwarsa</strong>
-                  <span>kunci lama bisa membatalkan; permintaan sampah tidak mengunci DID</span>
-                </li>
-              </ul>
-            </Box>
-          </aside>
-        </div>
-      ) : (
-        <div className="layout">
-          <div className="col">
-            <Box title="Kode verifikasi tiket" className="did-block" meta="bacakan ke guardian lewat telepon atau tatap muka">
-              {pending?.ticketCode ? (
-                <div className="ticket-code">
-                  <code className="metric-value">{pending.ticketCode}</code>
-                  <span className="fg-muted">Guardian hanya menyetujui tiket dengan kode yang sama persis.</span>
+        <>
+          <PageHead
+            title={owner.authPrivateKey ? 'Pemulihan' : 'Pulihkan akun'}
+            description={`Kumpulkan ${owner.threshold} dari ${owner.shareCount} lembar guardian. Secret dibentuk ulang di browser ini.`}
+          />
+          {error && <Flash tone="danger">{error}</Flash>}
+          <div className="layout">
+            <div className="col">
+              <Sheet title="Mulai permintaan">
+                <div className="form-row">
+                  <label className="field">
+                    <span>Lembar yang cukup (set baru)</span>
+                    <select
+                      name="newThreshold"
+                      value={threshold}
+                      disabled={busy !== null}
+                      onChange={(event) => {
+                        const next = Number(event.target.value);
+                        setThreshold(next);
+                        if (next > shareCount) setShareCount(next);
+                      }}
+                    >
+                      {[2, 3, 4].map((value) => (
+                        <option key={value} value={value}>
+                          {value} lembar
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Jumlah guardian (set baru)</span>
+                    <select name="newShareCount" value={shareCount} disabled={busy !== null} onChange={(event) => setShareCount(Number(event.target.value))}>
+                      {[3, 4, 5].map((value) => (
+                        <option key={value} value={value} disabled={value < threshold}>
+                          {value} guardian
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
-              ) : (
-                <button className="btn btn-primary" onClick={makeTicket} disabled={busy !== null}>
-                  Buat tiket share
-                </button>
-              )}
-            </Box>
-
-            <Box title="Persetujuan guardian" meta={`${approvals.length}/${owner.threshold} disetujui`} actions={approved ? <Pill tone="ok">siap</Pill> : <Pill tone="warn">menunggu</Pill>} flush>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Guardian</th>
-                    <th>Status</th>
-                    <th>Share</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Array.from({ length: owner.shareCount }, (_, index) => `g${index + 1}`).map((id) => {
-                    const ok = approvals.includes(id);
-                    return (
-                      <tr key={id}>
-                        <td>Guardian {id.slice(1)}</td>
-                        <td>{ok ? <Pill tone="ok">setuju</Pill> : <Pill>belum</Pill>}</td>
-                        <td className="fg-muted">{ok ? 'dibungkus ulang ke kunci transport perangkat ini' : 'tersegel'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </Box>
-
-            <Box
-              title="Eksekusi"
-              footer={
+                <p className="note">
+                  Kunci baru dibuat di perangkat ini. Eksekusi menunggu timelock{delaySeconds !== null ? ` ${delaySeconds} detik` : ''}; kunci lama
+                  masih bisa membatalkan selama itu.
+                </p>
+                <div className="actions">
+                  <button className="btn btn-primary" onClick={start} disabled={busy !== null || Boolean(foreign)}>
+                    {busy === 'start' ? 'Membuka permintaan…' : 'Mulai permintaan pemulihan'}
+                  </button>
+                </div>
+              </Sheet>
+            </div>
+            <aside className="side">
+              <Sheet title="Lembar saat ini">
+                <Copies n={owner.shareCount} state={() => 'sealed'} />
+              </Sheet>
+            </aside>
+          </div>
+        </>
+      ) : (
+        <>
+          <PageHead
+            title={approved ? 'Lembar cukup, siap dipulihkan' : `${approvals.length} dari ${owner.threshold} lembar sudah kembali`}
+            description={`Request #${pending?.requestId}. Bacakan kode ke guardian; tiap persetujuan mengembalikan satu lembar.`}
+          />
+          {error && <Flash tone="danger">{error}</Flash>}
+          <Sheet>
+            <Copies
+              n={owner.shareCount}
+              state={(i) => (back.has(i) ? 'back' : 'waiting')}
+              note={(i) => (back.has(i) ? 'kembali' : 'menunggu')}
+            />
+          </Sheet>
+          <div className="layout">
+            <div className="col">
+              <Sheet className="did-block">
+                <div className="ticket">
+                  <span className="ticket-label">Kode verifikasi tiket</span>
+                  {pending?.ticketCode ? (
+                    <code className="metric-value">{pending.ticketCode}</code>
+                  ) : (
+                    <button className="btn btn-primary" onClick={makeTicket} disabled={busy !== null}>
+                      Buat tiket share
+                    </button>
+                  )}
+                  <span className="muted">Guardian hanya menyetujui kode yang sama persis.</span>
+                </div>
+                {!ready && pending ? <Countdown from={pending.initiatedAt} to={pending.executeAfter} /> : <p className="note">Timelock selesai.</p>}
                 <div className="actions">
                   <button className="btn btn-primary" onClick={execute} disabled={!ready || !approved || stale || busy !== null}>
                     {busy === 'execute' ? 'Memulihkan…' : 'Ambil share, rekonstruksi & pulihkan'}
                   </button>
                   {confirmCancel ? (
-                    <span className="confirm">
-                      Batalkan dengan auth key?
-                      <button className="btn btn-danger-solid btn-sm" onClick={cancel} disabled={busy !== null}>
+                    <>
+                      <button className="btn btn-danger" onClick={cancel} disabled={busy !== null}>
                         {busy === 'cancel' ? 'Membatalkan…' : 'Ya, batalkan'}
                       </button>
-                      <button className="btn btn-sm" onClick={() => setConfirmCancel(false)}>
+                      <button className="btn" onClick={() => setConfirmCancel(false)}>
                         Tidak
                       </button>
-                    </span>
+                    </>
                   ) : (
-                    <button className="btn btn-danger" onClick={() => setConfirmCancel(true)} disabled={!owner.authPrivateKey || busy !== null}>
+                    <button className="btn btn-quiet" onClick={() => setConfirmCancel(true)} disabled={!owner.authPrivateKey || busy !== null}>
                       Batalkan permintaan
                     </button>
                   )}
                 </div>
-              }
-            >
-              {!ready && pending ? (
-                <Countdown from={pending.initiatedAt} to={pending.executeAfter} />
-              ) : (
-                <p className="note">Timelock selesai.</p>
-              )}
-              <p className="note">
-                {!ready || !approved
-                  ? `Tombol aktif setelah timelock selesai dan ${owner.threshold} guardian setuju.`
-                  : 'Share diambil, diverifikasi terhadap root on-chain, direkonstruksi di browser, lalu recovery key menandatangani rotasi.'}
-              </p>
-              {step && <StepList steps={STEPS} current={step} errorAt={error ? step : null} />}
-            </Box>
+                {step && <StepList steps={STEPS} current={step} errorAt={error ? step : null} />}
+              </Sheet>
+            </div>
+            <aside className="side">
+              <Sheet title="Kunci baru" aside={<Pill tone="accent">di perangkat</Pill>}>
+                <Props
+                  rows={[
+                    ['Auth key', <Hash value={pending?.newAuthAddress ?? ''} head={8} tail={6} />],
+                    ['Recovery key', <Hash value={pending?.newRecoveryAddress ?? ''} head={8} tail={6} />],
+                    ['Share root', <Hash value={pending?.newShareRoot ?? ''} head={8} tail={6} />],
+                    ['Set baru', `${pending?.newThreshold} dari ${pending?.newShareCount}`],
+                  ]}
+                />
+              </Sheet>
+            </aside>
           </div>
-
-          <aside className="side">
-            <Box title="Kurva share" meta={`${approvals.length}/${owner.threshold}`}>
-              <ShamirPlot
-                n={owner.shareCount}
-                k={owner.threshold}
-                held={approvals.map(indexOf).filter(Boolean)}
-                labels={Array.from({ length: owner.shareCount }, (_, index) => `g${index + 1}`)}
-              />
-              <p className="note">{plotCaption(owner.threshold, approvals.length)}</p>
-            </Box>
-            <Box title="Material baru" meta="disiapkan di perangkat" flush>
-              <Props
-                rows={[
-                  ['request', <code>#{pending?.requestId}</code>],
-                  ['tx', <Hash value={pending?.initiateTx ?? ''} head={8} tail={6} />],
-                  ['authKey', <Hash value={pending?.newAuthAddress ?? ''} head={8} tail={6} />],
-                  ['recoveryKey', <Hash value={pending?.newRecoveryAddress ?? ''} head={8} tail={6} />],
-                  ['shareRoot', <Hash value={pending?.newShareRoot ?? ''} head={8} tail={6} />],
-                  ['threshold', <code>{pending?.newThreshold}-of-{pending?.newShareCount}</code>],
-                ]}
-              />
-            </Box>
-          </aside>
-        </div>
+        </>
       )}
     </>
   );

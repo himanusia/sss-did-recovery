@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type AuditEvent } from '../api';
 import type { Store } from '../identity';
-import { Box, Empty, Flash, Hash, PageHead, Pill, short } from '../components';
+import { Empty, Flash, Hash, PageHead, Pill, Sheet, short } from '../components';
 
 const LABELS: Record<AuditEvent['type'], { title: string; tone: 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' }> = {
   registered: { title: 'DID terdaftar', tone: 'ok' },
@@ -58,21 +58,16 @@ export function AuditScreen({ store, health }: { store: Store; health: { chainId
   }, [identity?.did, identity?.version]);
 
   if (!identity) {
-    return (
-      <Empty title="Belum ada identitas">
-        Audit trail dibaca langsung dari event registry. Terbitkan identitas dulu.
-      </Empty>
-    );
+    return <Empty title="Belum ada identitas">Riwayat dibaca langsung dari event registry.</Empty>;
   }
 
   const list = events ?? [];
-  const txCount = new Set(list.map((event) => event.txHash)).size;
 
   return (
     <>
       <PageHead
-        title="Audit trail"
-        description={`Event registry untuk DID ini${health ? ` di chain ${health.chainId}` : ''}. Urutan dan waktunya bisa diperiksa siapa pun yang membaca chain.`}
+        title="Riwayat"
+        description={`${list.length} event di chain${health ? ` ${health.chainId}` : ''}, dibaca dari registry.`}
         actions={
           <button className="btn" onClick={load} disabled={loading}>
             {loading ? 'Memuat…' : 'Muat ulang'}
@@ -80,40 +75,41 @@ export function AuditScreen({ store, health }: { store: Store; health: { chainId
         }
       />
       {error && <Flash tone="danger">{error}</Flash>}
-      <Box title={events ? `${list.length} event · ${txCount} transaksi` : 'Memuat event…'} meta={health ? <span>registry <code>{short(health.registry, 8, 6)}</code></span> : undefined} flush>
+      <Sheet>
         {list.length === 0 ? (
-          <p className="box-empty">{events ? 'Belum ada event.' : 'Memuat…'}</p>
+          <p className="note">{events ? 'Belum ada event.' : 'Memuat event…'}</p>
         ) : (
-          <table className="table table-audit">
+          <table className="table">
             <thead>
               <tr>
-                <th className="num">Blok</th>
                 <th>Event</th>
                 <th>Waktu</th>
                 <th>Transaksi</th>
-                <th>Data</th>
+                <th className="num">Blok</th>
               </tr>
             </thead>
             <tbody>
               {list.map((event, index) => {
                 const meta = LABELS[event.type];
-                const sameTransaction = index > 0 && list[index - 1].txHash === event.txHash;
+                const same = index > 0 && list[index - 1].txHash === event.txHash;
                 return (
                   <tr key={`${event.txHash}-${event.logIndex}`}>
-                    <td className="num">
-                      <code>{event.blockNumber}</code>
-                    </td>
                     <td>
                       <Pill tone={meta.tone}>{meta.title}</Pill>
+                      <div className="row-data">
+                        {detailRows(event)
+                          .slice(0, 3)
+                          .map((row) => (
+                            <span key={row.label}>
+                              {row.label} <code>{short(row.value, 8, 4)}</code>
+                            </span>
+                          ))}
+                      </div>
                     </td>
-                    <td className="nowrap">{sameTransaction ? <span className="fg-muted">transaksi sama</span> : fullTime(event.timestamp)}</td>
-                    <td>{sameTransaction ? <span className="fg-muted">↑</span> : <Hash value={event.txHash} head={8} tail={6} />}</td>
-                    <td className="data">
-                      {detailRows(event).map((row) => (
-                        <span key={row.label}>
-                          <span className="fg-muted">{row.label}</span> <code>{short(row.value, 8, 6)}</code>
-                        </span>
-                      ))}
+                    <td className="nowrap">{same ? <span className="muted">transaksi sama</span> : fullTime(event.timestamp)}</td>
+                    <td>{same ? null : <Hash value={event.txHash} head={8} tail={6} />}</td>
+                    <td className="num">
+                      <code>{event.blockNumber}</code>
                     </td>
                   </tr>
                 );
@@ -121,7 +117,7 @@ export function AuditScreen({ store, health }: { store: Store; health: { chainId
             </tbody>
           </table>
         )}
-      </Box>
+      </Sheet>
     </>
   );
 }

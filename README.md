@@ -53,7 +53,7 @@ The console is built around one working figure: the Shamir polynomial. The secre
 every guardian's share is a point on the curve, and the screens drive it: with fewer than k
 points many curves still fit, with k points there is exactly one.
 
-| Start: issue an identity, try the k-of-n curve | Identity |
+| Start: issue an identity, pick k of n | Identity |
 | --- | --- |
 | ![Start](docs/screenshots/00-start.png) | ![Identity](docs/screenshots/01-identity.png) |
 

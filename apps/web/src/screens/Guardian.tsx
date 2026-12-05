@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, type GuardianTicket } from '../api';
-import { Box, Flash, Hash, PageHead, Pill, Props } from '../components';
+import { Flash, GuardianDot, Hash, PageHead, Pill, Props, Sheet } from '../components';
 
 const TOKENS_KEY = 'sss-did-guardian-tokens';
 
@@ -116,13 +116,13 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
   return (
     <>
       <PageHead
-        title="Konsol guardian"
-        description="Guardian memegang satu share tersegel. Saat pemilik kehilangan perangkat, ia membacakan kode tiket; guardian menyetujui hanya tiket dengan kode itu."
+        title="Sisi guardian"
+        description="Masuk dengan token guardian, ketik kode yang dibacakan pemilik, lalu setujui tiketnya."
       />
       {error && <Flash tone="danger">{error}</Flash>}
-      <div className="layout layout-side-left">
+      <div className="layout layout-left">
         <aside className="side">
-          <Box title="Sesi guardian" meta={`${sessions.length} masuk`}>
+          <Sheet title="Masuk sebagai guardian">
             <label className="field">
               <span>Token guardian</span>
               <input
@@ -139,14 +139,10 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
               />
             </label>
             <div className="actions">
-              <button className="btn btn-primary btn-sm" disabled={!draft.trim()} onClick={signIn}>
+              <button className="btn btn-primary" disabled={!draft.trim()} onClick={signIn}>
                 Masuk
               </button>
             </div>
-            <p className="note">
-              Token dibuat sekali lewat <code>scripts/stack.sh provision</code>. Server tidak menyimpannya; tanpa token itu
-              kunci guardian tidak bisa dibuka.
-            </p>
             {sessions.length > 0 && (
               <div className="chips">
                 {sessions.map((session) => (
@@ -156,18 +152,19 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
                     title={`Keluar sebagai ${session.label}`}
                     onClick={() => setSessions((list) => list.filter((item) => item.id !== session.id))}
                   >
+                    <GuardianDot id={session.id} />
                     {session.label} ✕
                   </button>
                 ))}
               </div>
             )}
-          </Box>
+          </Sheet>
         </aside>
 
         <div className="col">
-          <Box title="Verifikasi kode dari pemilik" meta={sessions.length ? `${open.length} tiket terbuka untuk share yang dipegang` : undefined}>
+          <Sheet title="Kode dari pemilik" aside={sessions.length ? <span className="muted">{open.length} tiket terbuka</span> : undefined}>
             {sessions.length === 0 ? (
-              <p className="box-empty">Masuk dengan token guardian dulu.</p>
+              <p className="note">Masuk dulu dengan token guardian.</p>
             ) : (
               <>
                 <label className="field">
@@ -182,46 +179,41 @@ export function GuardianScreen({ toast }: { toast: (message: string, tone?: 'ok'
                     onChange={(event) => setHeard(event.target.value)}
                   />
                 </label>
-                <p className="note">Daftar kode tidak pernah ditampilkan; ketik kode yang dibacakan pemilik.</p>
                 {typed.length === 9 && match.length === 0 && (
-                  <p className="error-text">Tidak ada tiket dengan kode itu. Jangan setujui apa pun: minta pemilik membacakan ulang kodenya.</p>
+                  <p className="error-text">Tidak ada tiket dengan kode itu. Jangan setujui apa pun; minta pemilik membacakan ulang.</p>
                 )}
               </>
             )}
-          </Box>
+          </Sheet>
 
           {match.map(({ ticket, holders }) => (
-            <Box
+            <Sheet
               key={ticket.ticketId}
               title={`Tiket ${ticket.code} · request #${ticket.requestId}`}
-              actions={ticket.ready ? <Pill tone="ok">siap</Pill> : <Pill tone="warn">{ticket.approvals.length}/{ticket.threshold} setuju</Pill>}
-              flush
-              footer={
-                <div className="actions">
-                  {holders.map((session) => {
-                    const done = ticket.approvals.includes(session.id);
-                    return (
-                      <button
-                        key={session.id}
-                        className={`btn btn-sm ${done ? 'btn-done' : 'btn-primary'}`}
-                        disabled={done || busy !== null}
-                        onClick={() => approve(session, ticket)}
-                      >
-                        {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`}
-                      </button>
-                    );
-                  })}
-                </div>
-              }
+              aside={ticket.ready ? <Pill tone="ok">siap</Pill> : <Pill tone="warn">{ticket.approvals.length} dari {ticket.threshold}</Pill>}
             >
               <Props
                 rows={[
                   ['DID hash', <Hash value={ticket.didHash} head={12} tail={8} />],
-                  ['dibuat', new Date(ticket.createdAt).toLocaleString('id-ID')],
-                  ['persetujuan', ticket.approvals.length ? ticket.approvals.join(', ') : 'belum ada'],
+                  ['Dibuat', new Date(ticket.createdAt).toLocaleString('id-ID')],
                 ]}
               />
-            </Box>
+              <div className="actions">
+                {holders.map((session) => {
+                  const done = ticket.approvals.includes(session.id);
+                  return (
+                    <button
+                      key={session.id}
+                      className={`btn ${done ? 'btn-done' : 'btn-primary'}`}
+                      disabled={done || busy !== null}
+                      onClick={() => approve(session, ticket)}
+                    >
+                      {done ? `${session.label} ✓` : `Setujui sebagai ${session.label}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </Sheet>
           ))}
         </div>
       </div>

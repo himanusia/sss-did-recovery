@@ -19,3 +19,8 @@ services/api/**/__pycache__/
 services/api/.pytest_cache/
 services/api/**/*.pyc
 
+
+# impeccable working files (decision sketches, downloaded reference art)
+apps/web/.impeccable/mocks/
+apps/web/.impeccable/reference/
+apps/web/.impeccable/config.local.json
