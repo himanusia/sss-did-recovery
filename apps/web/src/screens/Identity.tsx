@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { Store } from '../identity';
-import { createIdentity, rotateAuthKey, type CreateStep } from '../identity';
+import { createIdentity, hasAuthKey, rotateAuthKey, submitPendingDeposit } from '../identity';
 import { api } from '../api';
 import { Copies, Flash, Hash, PageHead, Pill, Props, Sheet, StepList } from '../components';
+import { connectMetaMask, type AuthMethod } from '../wallet';
 
 const STEPS = [
-  { id: 'auth-key', label: 'Buat kunci autentikasi', detail: 'secp256k1, di browser ini' },
+  { id: 'auth-key', label: 'Siapkan kunci autentikasi', detail: 'MetaMask atau kunci demo' },
   { id: 'shares', label: 'Bagi recovery secret', detail: 'Shamir k-of-n, secret dibuang' },
   { id: 'commitment', label: 'Komit root share', detail: 'Merkle root, bukan nilai share' },
-  { id: 'signature', label: 'Tanda tangani registrasi', detail: 'EIP-191 atas digest kontrak' },
+  { id: 'signature', label: 'Tanda tangani registrasi dan distribusi', detail: 'EIP-191, dua persetujuan di MetaMask' },
   { id: 'relay', label: 'Kirim ke registry', detail: 'relayer bayar gas' },
   { id: 'distribute', label: 'Sebar share tersegel', detail: 'satu per guardian, urutan acak' },
 ];
@@ -34,8 +35,15 @@ export function IdentityScreen({
   const [confirmReset, setConfirmReset] = useState(false);
   const [distributed, setDistributed] = useState<number | null>(null);
   const [rotating, setRotating] = useState(false);
+  const [authMethod, setAuthMethod] = useState<AuthMethod>('browser');
+  const [rotationTarget, setRotationTarget] = useState<string | null>(null);
+  const [depositing, setDepositing] = useState(false);
 
   const identity = store.identity;
+
+  useEffect(() => {
+    setRotationTarget(null);
+  }, [identity?.authAddress]);
 
   useEffect(() => {
     if (!identity) return;
@@ -56,10 +64,14 @@ export function IdentityScreen({
     setError(null);
     setCurrentStep('auth-key');
     try {
-      const record = await createIdentity(threshold, shareCount, (step: CreateStep) => setCurrentStep(step));
+      const record = await createIdentity(threshold, shareCount, setCurrentStep, authMethod);
       setCurrentStep(null);
       onStore({ identity: record, pending: null });
-      toast('Identitas terbit, share tersegel ke guardian', 'ok');
+      if (record.pendingDeposit) {
+        toast('Identitas terbit. Pengiriman lembar perlu dicoba lagi.', 'warn');
+      } else {
+        toast('Identitas terbit, share tersegel ke guardian', 'ok');
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       toast('Registrasi gagal', 'danger');
@@ -73,7 +85,7 @@ export function IdentityScreen({
     setRotating(true);
     setError(null);
     try {
-      const next = await rotateAuthKey(identity);
+      const next = await rotateAuthKey(identity, rotationTarget ?? undefined);
       onStore({ ...store, identity: next });
       toast('Auth key dirotasi. Sesi dari kunci lama ikut dicabut.', 'ok');
     } catch (cause) {
@@ -83,9 +95,42 @@ export function IdentityScreen({
     }
   }
 
+  async function chooseRotationTarget() {
+    if (!identity) return;
+    setRotating(true);
+    setError(null);
+    try {
+      const { address } = await connectMetaMask((await api.health()).chainId);
+      if (address.toLowerCase() === identity.authAddress.toLowerCase()) {
+        throw new Error('Pilih akun MetaMask yang berbeda dari auth key saat ini.');
+      }
+      setRotationTarget(address);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRotating(false);
+    }
+  }
+
+  async function retryDeposit() {
+    if (!identity?.pendingDeposit) return;
+    setDepositing(true);
+    setError(null);
+    try {
+      const next = await submitPendingDeposit(identity);
+      onStore({ ...store, identity: next });
+      setDistributed(next.shareCount);
+      toast('Lembar tersegel dikirim ke guardian.', 'ok');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDepositing(false);
+    }
+  }
+
   function markLost() {
     if (!identity) return;
-    onStore({ ...store, identity: { ...identity, authPrivateKey: null } });
+    onStore({ ...store, identity: { ...identity, authPrivateKey: null, authLost: true } });
     setConfirmLost(false);
     toast('Perangkat ditandai hilang. Login nonaktif sampai pemulihan selesai.', 'warn');
   }
@@ -101,7 +146,7 @@ export function IdentityScreen({
   if (!identity) {
     return (
       <>
-        <PageHead title="Buat identitas" description="Satu DID untuk semua aplikasi. Kunci tidak pernah keluar dari browser ini." />
+        <PageHead title="Buat identitas" description="Satu DID untuk semua aplikasi. Gunakan MetaMask atau kunci demo di browser." />
         <div className="layout">
           <div className="col">
             <Sheet title="Lembar pemulihan">
@@ -135,6 +180,13 @@ export function IdentityScreen({
                     ))}
                   </select>
                 </label>
+                <label className="field">
+                  <span>Penanda tangan autentikasi</span>
+                  <select value={authMethod} disabled={running} onChange={(event) => setAuthMethod(event.target.value as AuthMethod)}>
+                    <option value="browser">Kunci demo di browser</option>
+                    <option value="metamask">MetaMask</option>
+                  </select>
+                </label>
               </div>
               <Copies n={shareCount} state={() => 'blank'} />
               <p className="note">
@@ -159,8 +211,8 @@ export function IdentityScreen({
     );
   }
 
-  const lost = !identity.authPrivateKey;
-  const count = distributed ?? identity.shareCount;
+  const lost = !hasAuthKey(identity);
+  const count = identity.pendingDeposit ? 0 : distributed ?? identity.shareCount;
 
   return (
     <>
@@ -172,8 +224,12 @@ export function IdentityScreen({
             <button className="btn btn-primary" onClick={goRecovery}>
               Buka pemulihan
             </button>
+          ) : identity.authMethod === 'metamask' && !rotationTarget ? (
+            <button className="btn btn-primary" onClick={chooseRotationTarget} disabled={rotating || depositing || Boolean(identity.pendingDeposit)}>
+              Pilih akun MetaMask baru
+            </button>
           ) : (
-            <button className="btn btn-primary" onClick={rotate} disabled={rotating}>
+            <button className="btn btn-primary" onClick={rotate} disabled={rotating || depositing || Boolean(identity.pendingDeposit)}>
               {rotating ? 'Merotasi…' : 'Rotasi auth key'}
             </button>
           )
@@ -185,9 +241,22 @@ export function IdentityScreen({
         </Flash>
       )}
       {error && <Flash tone="danger">{error}</Flash>}
+      {rotationTarget && !lost && (
+        <Flash tone="warn" actions={<button className="btn" onClick={() => setRotationTarget(null)} disabled={rotating}>Batal</button>}>
+          Tujuan rotasi <Hash value={rotationTarget} head={12} tail={8} />. Pilih kembali akun lama di MetaMask sebelum menekan Rotasi auth key.
+        </Flash>
+      )}
+      {identity.pendingDeposit && (
+        <Flash
+          tone="warn"
+          actions={<button className="btn" onClick={retryDeposit} disabled={depositing}>Kirim ulang lembar</button>}
+        >
+          Perubahan kunci sudah tercatat di registry. Kirim lembar tersegel agar pemulihan berikutnya tersedia.
+        </Flash>
+      )}
 
       <Sheet title="Lembar pemulihan" aside={<span className="muted">{count} tersegel · 0 di perangkat</span>}>
-        <Copies n={identity.shareCount} state={() => (distributed ? 'sealed' : 'waiting')} />
+        <Copies n={identity.shareCount} state={() => (count ? 'sealed' : 'waiting')} />
         <p className="note">
           Pemetaan lembar ke guardian diacak. {identity.threshold} lembar mana pun cukup untuk memulihkan akun.
         </p>
@@ -211,13 +280,17 @@ export function IdentityScreen({
         <aside className="side">
           <Sheet title="Perangkat ini">
             <p className={lost ? 'device device-off' : 'device device-on'}>
-              {lost ? 'Kunci autentikasi tidak ada.' : 'Kunci autentikasi tersimpan di browser ini.'}
+              {lost
+                ? 'Kunci autentikasi tidak tersedia di perangkat ini.'
+                : identity.authMethod === 'metamask'
+                  ? 'Kunci autentikasi dikelola oleh MetaMask.'
+                  : 'Kunci autentikasi tersimpan di browser ini.'}
             </p>
             <div className="stack-actions">
               {!lost &&
                 (confirmLost ? (
                   <div className="confirm">
-                    <span>Hapus kunci dari browser ini?</span>
+                    <span>{identity.authMethod === 'metamask' ? 'Simulasikan akun MetaMask tidak dapat diakses?' : 'Hapus kunci dari browser ini?'}</span>
                     <div className="actions">
                       <button className="btn btn-danger" onClick={markLost}>
                         Ya, hilang

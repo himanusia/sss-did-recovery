@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type Health } from './api';
-import { loadStore, saveStore, type Store } from './identity';
+import { hasAuthKey, loadStore, saveStore, type Store } from './identity';
 import { short } from './components';
 import { IdentityScreen } from './screens/Identity';
 import { AuthScreen } from './screens/Auth';
@@ -135,8 +135,8 @@ export default function App() {
             <span className="did-label">Identitas aktif</span>
             <code translate="no">{short(identity.did, 14, 4)}</code>
             <span className="did-meta">
-              <span className={identity.authPrivateKey ? 'key key-on' : 'key key-off'}>
-                {identity.authPrivateKey ? 'kunci di perangkat' : 'kunci hilang'}
+              <span className={hasAuthKey(identity) ? 'key key-on' : 'key key-off'}>
+                {hasAuthKey(identity) ? (identity.authMethod === 'metamask' ? 'MetaMask' : 'kunci di perangkat') : 'kunci hilang'}
               </span>
               <span className="did-version">v{identity.version}</span>
             </span>

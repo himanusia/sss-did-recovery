@@ -19,13 +19,14 @@ commitments and an audit trail — never a share or a secret.
 | Smart contract | Solidity | `DIDRegistry.sol`, Solidity 0.8.24, no external calls |
 | Backend | Go or Python (TBD) | **Python 3.12 / FastAPI**, `services/api` |
 | Frontend | ReactJS | React 19 + Vite, `apps/web` |
+| Ethereum wallet | MetaMask | EIP-1193 browser integration for DID signatures and relayed transactions |
 | Off-chain database | PostgreSQL | sessions, challenges, sealed share mailboxes, relay locks |
 | Deployment | Docker | `docker-compose.yml` (4 Besu nodes, Postgres, API, nginx console) |
 
 ## What actually works
 
-- **Identity registration** — auth key generated in the browser, registration digest signed
-  locally, transaction relayed by the server (the user needs no gas).
+- **Identity registration** — use an account from MetaMask or generate a demo key in the
+  browser. The server relays the signed registration so the user needs no gas.
 - **Cross-platform login** — the same DID authenticates against two simulated apps. Each
   challenge is single-use, expiring and bound to app id + chain + registry address
   (EIP-712), so a signature for one app fails in the other.
@@ -116,6 +117,27 @@ DATABASE_URL=postgresql://sss:sss@127.0.0.1:5433/sss uv run python -m app.provis
 uv run python -m app.main
 npm run dev:web              # http://127.0.0.1:5173, proxies /api to :8788
 ```
+
+### MetaMask on the local Besu network
+
+1. In the MetaMask browser extension, add a custom network with RPC URL
+   `http://127.0.0.1:8545`, chain ID `1337`, and currency symbol `ETH`.
+2. In **Identitas**, choose **MetaMask** as the authentication signer and create the
+   DID. Connect the account and approve the registration and share-deposit signatures.
+   The relayer sends the registry transaction and pays gas.
+3. In **Aplikasi**, select either application and approve its EIP-712 login request.
+   Keep the DID's registered account selected in MetaMask when signing.
+4. To rotate voluntarily, select a different account in MetaMask and choose
+   **Pilih akun MetaMask baru**. Switch back to the registered account in MetaMask
+   and confirm **Rotasi auth key**. Afterward, select the new account to log in.
+5. To recover through guardians, select **MetaMask** and a different account before
+   opening the recovery request. At execution, approve the new account's share
+   deposit signature. The reconstructed recovery key independently authorizes the
+   on-chain rotation. If deposit fails after confirmation, retry from **Identitas**.
+
+The browser-local demo signer is also available. The wallet variant of the browser
+test uses a simulated EIP-1193 provider with real signatures. Set
+`SSS_UI_SIGNER=metamask` when running `scripts/stack.sh ui`.
 
 ## The chain
 

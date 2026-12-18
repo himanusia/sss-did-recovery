@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { Wallet, getBytes } from 'ethers';
-import { api, ApiError, type Challenge, type Session } from '../api';
-import type { Store } from '../identity';
+import { api, ApiError, type Challenge, type Health, type Session } from '../api';
+import { authSigner, hasAuthKey, type Store } from '../identity';
 import { CheckMark, Empty, Flash, Hash, PageHead, Pill, Props, Sheet, short } from '../components';
 
 interface AppSession {
@@ -18,7 +17,7 @@ export function AuthScreen({
   goRecovery,
 }: {
   store: Store;
-  health: { apps: Record<string, string> } | null;
+  health: Health | null;
   goRecovery: () => void;
 }) {
   const identity = store.identity;
@@ -29,13 +28,13 @@ export function AuthScreen({
   const apps = health?.apps ?? { klinik: 'Portal Klinik', market: 'Pasar Digital' };
 
   async function login(appId: string) {
-    if (!identity?.authPrivateKey) return;
+    if (!identity || !hasAuthKey(identity)) return;
     setBusy(appId);
     setError(null);
     const started = performance.now();
     try {
+      const wallet = await authSigner(identity, health?.chainId);
       const challenge = await api.challenge(identity.did, appId);
-      const wallet = new Wallet(identity.authPrivateKey);
       const signature = await wallet.signTypedData(
         challenge.typedData.domain,
         challenge.typedData.types,
@@ -101,7 +100,7 @@ export function AuthScreen({
     );
   }
 
-  const lost = !identity.authPrivateKey;
+  const lost = !hasAuthKey(identity);
   const CHECKS = [
     ['DID terdaftar dan aktif', 'dibaca dari registry'],
     ['Tanda tangan cocok dengan auth key', 'ecrecover, EIP-712'],
@@ -156,7 +155,7 @@ export function AuthScreen({
                     <button className="btn" onClick={() => check(appId)} disabled={busy === appId}>
                       {busy === appId ? 'Memeriksa…' : 'Cek sesi aktif'}
                     </button>
-                    <button className="btn" onClick={() => login(appId)} disabled={busy === appId}>
+                    <button className="btn" onClick={() => login(appId)} disabled={lost || busy !== null}>
                       Login ulang
                     </button>
                     <button className="btn btn-quiet" onClick={() => logout(appId)} disabled={busy === appId}>
@@ -167,7 +166,7 @@ export function AuthScreen({
               ) : (
                 <div className="app-login">
                   <p className="note">Perangkat menandatangani challenge sekali pakai; server mencocokkannya dengan DID on-chain.</p>
-                  <button className="btn btn-brand" onClick={() => login(appId)} disabled={lost || busy === appId}>
+                  <button className="btn btn-brand" onClick={() => login(appId)} disabled={lost || busy !== null}>
                     {busy === appId ? 'Menandatangani…' : `Masuk ke ${appName}`}
                   </button>
                 </div>

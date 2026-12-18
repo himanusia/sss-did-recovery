@@ -14,14 +14,19 @@ import {
   toEnvelope,
   verifyShare,
 } from '@sss/crypto';
-import { api, type DIDDocument, type GuardianInfo, type SealedEnvelope } from './api';
+import { api, type DIDDocument, type GuardianInfo, type Health, type SealedEnvelope } from './api';
 import { openSealed, sealTo, ticketCode, transportKeyPair, hexOf } from './sealing';
+import { connectMetaMask, type AuthMethod, type AuthSigner } from './wallet';
+
+type SignedDeposit = Parameters<typeof api.depositShares>[0];
 
 export interface IdentityRecord {
   did: string;
   didHash: string;
-  /** Null once the device is marked as lost; the recovery flow then applies. */
+  /** MetaMask identities never store their authentication private key here. */
   authPrivateKey: string | null;
+  authMethod?: AuthMethod;
+  authLost?: boolean;
   authAddress: string;
   recoveryAddress: string;
   shareRoot: string;
@@ -30,6 +35,7 @@ export interface IdentityRecord {
   version: number;
   createdAt: number;
   registerTx: string;
+  pendingDeposit?: SignedDeposit;
 }
 
 export interface PendingRecovery {
@@ -37,7 +43,8 @@ export interface PendingRecovery {
   executeAfter: number;
   initiatedAt: number;
   initiateTx: string;
-  newAuthPrivateKey: string;
+  newAuthPrivateKey: string | null;
+  newAuthMethod?: AuthMethod;
   newAuthAddress: string;
   newRecoveryAddress: string;
   newShareRoot: string;
@@ -91,6 +98,18 @@ export function saveStore(store: Store): void {
 
 export function clearStore(): void {
   localStorage.removeItem(STORAGE_KEY);
+}
+
+export function hasAuthKey(identity: IdentityRecord): boolean {
+  return !identity.authLost && (identity.authMethod === 'metamask' || Boolean(identity.authPrivateKey));
+}
+
+export async function authSigner(identity: IdentityRecord, chainId?: number): Promise<AuthSigner> {
+  if (!identity.authLost && identity.authMethod === 'metamask') {
+    return connectMetaMask(chainId ?? (await api.health()).chainId, identity.authAddress);
+  }
+  if (!identity.authLost && identity.authPrivateKey) return new Wallet(identity.authPrivateKey);
+  throw new Error('Kunci autentikasi tidak tersedia di perangkat ini.');
 }
 
 export interface Material {
@@ -150,11 +169,25 @@ export function depositMessage(
   ].join('\n');
 }
 
-async function depositSigned(privateKey: string, did: string, root: string, envelopes: SealedEnvelope[]) {
-  const health = await api.health();
-  const message = depositMessage(health.chainId, health.registry, didHash(did), root, envelopes);
-  const signature = await new Wallet(privateKey).signMessage(message);
-  return api.depositShares({ did, shareRoot: root, envelopes, signature });
+async function prepareDeposit(signer: AuthSigner, network: Health, did: string, root: string, envelopes: SealedEnvelope[]) {
+  const message = depositMessage(network.chainId, network.registry, didHash(did), root, envelopes);
+  const signature = await signer.signMessage(toUtf8Bytes(message));
+  return { did, shareRoot: root, envelopes, signature };
+}
+
+export async function submitPendingDeposit(identity: IdentityRecord): Promise<IdentityRecord> {
+  if (!identity.pendingDeposit) return identity;
+  await api.depositShares(identity.pendingDeposit);
+  return { ...identity, pendingDeposit: undefined };
+}
+
+async function tryDeposit(identity: IdentityRecord): Promise<IdentityRecord> {
+  try {
+    return await submitPendingDeposit(identity);
+  } catch {
+    // The chain transaction already succeeded. Keep the signed envelopes for retry.
+    return identity;
+  }
 }
 
 export type CreateStep = 'auth-key' | 'shares' | 'commitment' | 'signature' | 'relay' | 'distribute';
@@ -163,9 +196,12 @@ export async function createIdentity(
   threshold: number,
   shareCount: number,
   onStep: (step: CreateStep) => void,
+  authMethod: AuthMethod = 'browser',
 ): Promise<IdentityRecord> {
   onStep('auth-key');
-  const auth = createAuthKeyPair();
+  const network = await api.health();
+  const privateKey = authMethod === 'browser' ? createAuthKeyPair().privateKey : null;
+  const signer = privateKey ? new Wallet(privateKey) : await connectMetaMask(network.chainId);
   const did = newDid();
   const hash = didHash(did);
 
@@ -177,7 +213,7 @@ export async function createIdentity(
   const payload = {
     did,
     didHash: hash,
-    authKey: auth.address,
+    authKey: signer.address,
     recoveryKey: material.recoveryAddress,
     shareRoot: material.shareRoot,
     threshold,
@@ -186,20 +222,19 @@ export async function createIdentity(
   const { digest } = await api.prepareRegister(payload);
 
   onStep('signature');
-  const wallet = new Wallet(auth.privateKey);
-  const signature = await wallet.signMessage(getBytes(digest));
+  const signature = await signer.signMessage(getBytes(digest));
+  const deposit = await prepareDeposit(signer, network, did, material.shareRoot, material.envelopes);
 
   onStep('relay');
   const registered = await api.register({ ...payload, signature });
 
   onStep('distribute');
-  await depositSigned(auth.privateKey, did, material.shareRoot, material.envelopes);
-
-  return {
+  return tryDeposit({
     did,
     didHash: hash,
-    authPrivateKey: auth.privateKey,
-    authAddress: auth.address,
+    authPrivateKey: privateKey,
+    authAddress: signer.address,
+    authMethod,
     recoveryAddress: material.recoveryAddress,
     shareRoot: material.shareRoot,
     threshold,
@@ -207,7 +242,8 @@ export async function createIdentity(
     version: 1,
     createdAt: Date.now(),
     registerTx: registered.txHash,
-  };
+    pendingDeposit: deposit,
+  });
 }
 
 export type RecoveryStep = 'request' | 'verify' | 'reconstruct' | 'signature' | 'relay' | 'distribute';
@@ -216,33 +252,38 @@ export async function beginRecovery(
   identity: IdentityRecord,
   threshold: number,
   shareCount: number,
+  authMethod: AuthMethod = 'browser',
 ): Promise<PendingRecovery> {
+  const privateKey = authMethod === 'browser' ? createAuthKeyPair().privateKey : null;
+  const signer = privateKey ? new Wallet(privateKey) : await connectMetaMask((await api.health()).chainId);
+  if (signer.address.toLowerCase() === identity.authAddress.toLowerCase()) {
+    throw new Error('Pilih akun MetaMask yang berbeda untuk mengganti kunci autentikasi lama.');
+  }
   const guardians = (await api.guardians()).guardians;
   const material = createMaterial(threshold, shareCount, guardians);
-  const auth = createAuthKeyPair();
   const result = await api.initiateRecovery({
     did: identity.did,
-    newAuthKey: auth.address,
+    newAuthKey: signer.address,
     newRecoveryKey: material.recoveryAddress,
     newShareRoot: material.shareRoot,
     threshold,
     shareCount,
   });
 
-  const pending: PendingRecovery = {
+  return {
     requestId: result.requestId,
     executeAfter: result.executeAfter,
     initiatedAt: Date.now(),
     initiateTx: result.txHash,
-    newAuthPrivateKey: auth.privateKey,
-    newAuthAddress: auth.address,
+    newAuthPrivateKey: privateKey,
+    newAuthAddress: signer.address,
+    newAuthMethod: authMethod,
     newRecoveryAddress: material.recoveryAddress,
     newShareRoot: material.shareRoot,
     newThreshold: threshold,
     newShareCount: shareCount,
     newEnvelopes: material.envelopes,
   };
-  return ensureTicket(identity, pending);
 }
 
 /**
@@ -319,10 +360,10 @@ export async function cancelForeignWithRecoveryKey(identity: IdentityRecord, cla
 
 /** Cancels the open request (own or foreign) with the auth key still on this device. */
 export async function cancelWithAuthKey(identity: IdentityRecord, requestId: string): Promise<string> {
-  if (!identity.authPrivateKey) throw new Error('kunci autentikasi tidak tersedia di perangkat ini');
+  const signer = await authSigner(identity);
   const prepared = await api.prepareCancel(identity.did);
   if (prepared.requestId !== requestId) throw new Error('permintaan sudah berganti, muat ulang halaman');
-  const signature = await new Wallet(identity.authPrivateKey).signMessage(getBytes(prepared.digest));
+  const signature = await signer.signMessage(getBytes(prepared.digest));
   return (await api.cancelRecovery(identity.did, requestId, signature)).txHash;
 }
 
@@ -357,26 +398,36 @@ export async function completeRecovery(
 
   onStep('signature');
   const signature = await recoveryWallet(secret).signMessage(getBytes(prepared.digest));
+  const network = await api.health();
+  const signer = await authSigner({
+    ...identity,
+    authPrivateKey: pending.newAuthPrivateKey,
+    authAddress: pending.newAuthAddress,
+    authMethod: pending.newAuthMethod,
+    authLost: false,
+  }, network.chainId);
+  const deposit = await prepareDeposit(signer, network, identity.did, pending.newShareRoot, pending.newEnvelopes);
 
   onStep('relay');
   const executed = await api.executeRecovery(identity.did, pending.requestId, signature);
 
   onStep('distribute');
-  await depositSigned(pending.newAuthPrivateKey, identity.did, pending.newShareRoot, pending.newEnvelopes);
-
   return {
     document: executed.document,
     txHash: executed.txHash,
-    identity: {
+    identity: await tryDeposit({
       ...identity,
       authPrivateKey: pending.newAuthPrivateKey,
       authAddress: pending.newAuthAddress,
+      authMethod: pending.newAuthMethod ?? 'browser',
+      authLost: false,
       recoveryAddress: pending.newRecoveryAddress,
       shareRoot: pending.newShareRoot,
       threshold: pending.newThreshold,
       shareCount: pending.newShareCount,
       version: executed.document.version,
-    },
+      pendingDeposit: deposit,
+    }),
   };
 }
 
@@ -389,16 +440,20 @@ export async function cancelRecovery(identity: IdentityRecord, pending: PendingR
  * current auth key. Recovery key and share set stay as they are, and every
  * session opened with the old key is revoked by the API.
  */
-export async function rotateAuthKey(identity: IdentityRecord): Promise<IdentityRecord> {
-  if (!identity.authPrivateKey) throw new Error('kunci autentikasi tidak tersedia di perangkat ini');
-  const next = createAuthKeyPair();
+export async function rotateAuthKey(identity: IdentityRecord, metaMaskTarget?: string): Promise<IdentityRecord> {
+  const signer = await authSigner(identity);
+  if (identity.authMethod === 'metamask' && !metaMaskTarget) {
+    throw new Error('Pilih akun MetaMask tujuan sebelum merotasi kunci.');
+  }
+  const next = metaMaskTarget ? { address: metaMaskTarget, privateKey: null } : createAuthKeyPair();
   const prepared = await api.prepareRotate(identity.did, next.address);
-  const signature = await new Wallet(identity.authPrivateKey).signMessage(getBytes(prepared.digest));
+  const signature = await signer.signMessage(getBytes(prepared.digest));
   const result = await api.rotate(identity.did, next.address, signature);
   return {
     ...identity,
     authPrivateKey: next.privateKey,
     authAddress: next.address,
+    authMethod: metaMaskTarget ? 'metamask' : 'browser',
     version: result.document.version,
   };
 }

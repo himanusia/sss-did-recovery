@@ -10,10 +10,12 @@ import {
   claimForeignRequest,
   completeRecovery,
   ensureTicket,
+  hasAuthKey,
   type RecoveryOutcome,
   type RecoveryStep,
 } from '../identity';
 import { Copies, Countdown, Empty, Flash, Hash, PageHead, Pill, Props, Sheet, StepList, guardianIndex } from '../components';
+import type { AuthMethod } from '../wallet';
 
 const STEPS = [
   { id: 'request', label: 'Ambil share yang disetujui', detail: 'k guardian acak dari yang menyetujui tiket' },
@@ -40,6 +42,7 @@ export function RecoveryScreen({
 
   const [threshold, setThreshold] = useState(identity ? Math.min(identity.threshold, 3) : 3);
   const [shareCount, setShareCount] = useState(identity ? identity.shareCount : 5);
+  const [authMethod, setAuthMethod] = useState<AuthMethod | null>(null);
   const [document, setDocument] = useState<DIDDocument | null>(null);
   const [delaySeconds, setDelaySeconds] = useState<number | null>(null);
   const [busy, setBusy] = useState<'start' | 'execute' | 'cancel' | null>(null);
@@ -145,6 +148,7 @@ export function RecoveryScreen({
   }
 
   const owner = identity;
+  const nextAuthMethod = authMethod ?? owner.authMethod ?? 'browser';
   const ready = pending ? pending.executeAfter * 1000 <= Date.now() : false;
   const isPending = Boolean(pending);
   const approved = ticket?.ready ?? false;
@@ -202,11 +206,14 @@ export function RecoveryScreen({
 
   async function makeTicket() {
     if (!pending) return;
+    setBusy('start');
     setError(null);
     try {
       onStore({ ...store, pending: await ensureTicket(owner, pending) });
     } catch (cause) {
       setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -221,8 +228,9 @@ export function RecoveryScreen({
     setError(null);
     setResult(null);
     try {
-      const next = await beginRecovery(owner, threshold, shareCount);
+      const next = await beginRecovery(owner, threshold, shareCount, nextAuthMethod);
       onStore({ ...store, pending: next });
+      onStore({ ...store, pending: await ensureTicket(owner, next) });
       toast('Permintaan terbuka. Bacakan kode tiket ke guardian.', 'ok');
     } catch (cause) {
       setError(cause instanceof ApiError ? `${cause.code}: ${cause.message}` : String(cause));
@@ -241,7 +249,11 @@ export function RecoveryScreen({
       setResult(outcome);
       onStore({ identity: outcome.identity, pending: null });
       setDocument(outcome.document);
-      toast('Akun dipulihkan. Auth key lama sudah dicabut.', 'ok');
+      if (outcome.identity.pendingDeposit) {
+        toast('Akun dipulihkan. Pengiriman lembar baru perlu dicoba lagi.', 'warn');
+      } else {
+        toast('Akun dipulihkan. Auth key lama sudah dicabut.', 'ok');
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -283,8 +295,12 @@ export function RecoveryScreen({
           }
         />
         <Sheet title="Lembar baru" aside={<span className="muted">set lama tidak berlaku</span>}>
-          <Copies n={result.identity.shareCount} state={() => 'sealed'} />
-          <p className="note">{k} lembar mana pun cukup untuk pemulihan berikutnya.</p>
+          <Copies n={result.identity.shareCount} state={() => (owner.pendingDeposit ? 'waiting' : 'sealed')} />
+          <p className="note">
+            {owner.pendingDeposit
+              ? 'Buka tab Identitas dan kirim ulang lembar baru.'
+              : `${k} lembar mana pun cukup untuk pemulihan berikutnya.`}
+          </p>
         </Sheet>
         <Sheet title="Perubahan di registry">
           <Props
@@ -322,11 +338,12 @@ export function RecoveryScreen({
               </p>
             )}
             <div className="actions">
-              {owner.authPrivateKey ? (
+              {hasAuthKey(owner) && (
                 <button className="btn btn-danger" onClick={cancelForeignByAuth} disabled={busy !== null}>
-                  {busy === 'cancel' ? 'Membatalkan…' : 'Batalkan dengan auth key perangkat ini'}
+                  {busy === 'cancel' ? 'Membatalkan…' : 'Batalkan dengan auth key'}
                 </button>
-              ) : claim ? (
+              )}
+              {claim ? (
                 <button className="btn btn-danger" onClick={cancelForeignByRecovery} disabled={!foreignTicket?.ready || busy !== null}>
                   {busy === 'cancel' ? 'Membatalkan…' : 'Rekonstruksi recovery key & batalkan'}
                 </button>
@@ -356,7 +373,7 @@ export function RecoveryScreen({
       {!isPending ? (
         <>
           <PageHead
-            title={owner.authPrivateKey ? 'Pemulihan' : 'Pulihkan akun'}
+            title={hasAuthKey(owner) ? 'Pemulihan' : 'Pulihkan akun'}
             description={`Kumpulkan ${owner.threshold} dari ${owner.shareCount} lembar guardian. Secret dibentuk ulang di browser ini.`}
           />
           {error && <Flash tone="danger">{error}</Flash>}
@@ -393,16 +410,25 @@ export function RecoveryScreen({
                       ))}
                     </select>
                   </label>
+                  <label className="field">
+                    <span>Penanda tangan autentikasi baru</span>
+                    <select value={nextAuthMethod} disabled={busy !== null} onChange={(event) => setAuthMethod(event.target.value as AuthMethod)}>
+                      <option value="browser">Kunci demo di browser</option>
+                      <option value="metamask">MetaMask</option>
+                    </select>
+                  </label>
                 </div>
                 <p className="note">
-                  Kunci baru dibuat di perangkat ini. Eksekusi menunggu timelock{delaySeconds !== null ? ` ${delaySeconds} detik` : ''}; kunci lama
+                  {nextAuthMethod === 'metamask' ? 'Pilih akun MetaMask baru sebelum memulai.' : 'Kunci baru dibuat di perangkat ini.'}
+                  {' '}Eksekusi menunggu timelock{delaySeconds !== null ? ` ${delaySeconds} detik` : ''}; kunci lama
                   masih bisa membatalkan selama itu.
                 </p>
                 <div className="actions">
-                  <button className="btn btn-primary" onClick={start} disabled={busy !== null || Boolean(foreign)}>
+                  <button className="btn btn-primary" onClick={start} disabled={busy !== null || Boolean(foreign) || Boolean(owner.pendingDeposit)}>
                     {busy === 'start' ? 'Membuka permintaan…' : 'Mulai permintaan pemulihan'}
                   </button>
                 </div>
+                {owner.pendingDeposit && <p className="note">Kirim lembar yang masih tertunda di tab Identitas.</p>}
               </Sheet>
             </div>
             <aside className="side">
@@ -455,7 +481,7 @@ export function RecoveryScreen({
                       </button>
                     </>
                   ) : (
-                    <button className="btn btn-quiet" onClick={() => setConfirmCancel(true)} disabled={!owner.authPrivateKey || busy !== null}>
+                    <button className="btn btn-quiet" onClick={() => setConfirmCancel(true)} disabled={!hasAuthKey(owner) || busy !== null}>
                       Batalkan permintaan
                     </button>
                   )}
@@ -464,7 +490,7 @@ export function RecoveryScreen({
               </Sheet>
             </div>
             <aside className="side">
-              <Sheet title="Kunci baru" aside={<Pill tone="accent">di perangkat</Pill>}>
+              <Sheet title="Kunci baru" aside={<Pill tone="accent">{pending?.newAuthMethod === 'metamask' ? 'MetaMask' : 'di perangkat'}</Pill>}>
                 <Props
                   rows={[
                     ['Auth key', <Hash value={pending?.newAuthAddress ?? ''} head={8} tail={6} />],
