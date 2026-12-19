@@ -1,9 +1,9 @@
 #!/bin/bash
 # Rebuild the IF4035 report (diagrams + docx + pdf). Re-run after new screenshots land in
-# /Users/mac/Code/sss-did-recovery/docs/screenshots/ ; nothing in the repo is modified.
+# ../../screenshots/ ; nothing in the repo is modified.
 set -euo pipefail
 cd "$(dirname "$0")"
-DEST=/Users/mac/Documents/IF4035
+DEST=${DEST:-$(cd .. && pwd)}
 NAME=Laporan-IF4035-SSS-DID
 OUT=out
 SOFFICE=$(command -v soffice || echo /Applications/LibreOffice.app/Contents/MacOS/soffice)

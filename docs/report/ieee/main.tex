@@ -1,547 +1,233 @@
 \documentclass[conference]{IEEEtran}
-\IEEEoverridecommandlockouts
-\usepackage[bahasai]{babel}
 \usepackage[T1]{fontenc}
-\usepackage[utf8]{inputenc}
+\usepackage[indonesian]{babel}
 \usepackage{cite}
 \usepackage{amsmath,amssymb}
-\usepackage{graphicx}
-\usepackage{booktabs}
-\usepackage{tabularx}
-\usepackage{array}
-\usepackage{xcolor}
-\usepackage{listings}
+\usepackage{booktabs,tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
 \usepackage[hyphens]{url}
 \usepackage[hidelinks]{hyperref}
+\hypersetup{
+  pdftitle={Pemulihan Akun Terdesentralisasi untuk Autentikasi Lintas Platform dengan Shamir's Secret Sharing},
+  pdfauthor={Ahmad Ibrahim, Ivan Wirawan, Aloisius Adrian Stevan Gunawan},
+  pdflang={id-ID}
+}
 
-\graphicspath{{figures/}}
-\newcommand{\code}[1]{\texttt{#1}}
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
-\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
-\renewcommand{\arraystretch}{1.12}
-\setlength{\emergencystretch}{1.5em}
-\urlstyle{same}
+\newcommand{\code}[1]{\texttt{#1}}
+\hyphenation{au-ten-ti-ka-si de-sen-tra-li-sa-si re-kon-struk-si}
 
-\lstset{basicstyle=\ttfamily\scriptsize, columns=fullflexible, keepspaces=true,
-  frame=tb, framerule=0.4pt, aboveskip=6pt, belowskip=4pt, xleftmargin=2pt,
-  commentstyle=\color{black!60}\itshape, morecomment=[l]{//},
-  morekeywords={struct,address,bytes32,uint8,uint32,uint64,bool}, keywordstyle=\bfseries}
-\renewcommand{\lstlistingname}{Listing}
-
-\hyphenation{Hyper-ledger re-co-very-Key share-Root ve-ri-fi-ca-tion au-ten-ti-ka-si re-kon-struk-si guar-di-an}
+\title{Pemulihan Akun Terdesentralisasi untuk Autentikasi Lintas Platform dengan Shamir's Secret Sharing}
+\author{
+  \IEEEauthorblockN{Ahmad Ibrahim (13523089), Ivan Wirawan (13523046),\\
+    Aloisius Adrian Stevan Gunawan (13523054)}
+  \IEEEauthorblockA{Kelompok 3 IF4035 Blockchain, Program Studi Teknik Informatika\\
+    Sekolah Teknik Elektro dan Informatika, Institut Teknologi Bandung\\
+    Bandung, Indonesia}
+}
 
 \begin{document}
-% label Indonesia (setelah babel menerapkan captionbahasai)
+\renewcommand{\abstractname}{Abstrak}
+\renewcommand{\IEEEkeywordsname}{Kata kunci}
 \renewcommand{\figurename}{Gambar}
 \renewcommand{\tablename}{Tabel}
 \renewcommand{\refname}{Referensi}
-\renewcommand{\abstractname}{Abstrak}
-\renewcommand{\IEEEkeywordsname}{Kata kunci}
-
-\title{Implementasi Pemulihan Akun Terdesentralisasi pada Sistem Autentikasi Lintas Platform Menggunakan Shamir's Secret Sharing}
-
-\author{
-\IEEEauthorblockN{Ahmad Ibrahim (13523089), Ivan Wirawan (13523046),\\ Aloisius Adrian Stevan Gunawan (13523054)}
-\IEEEauthorblockA{Kelompok 3 IF4035 Blockchain\\ Program Studi Teknik Informatika, STEI, Institut Teknologi Bandung\\ Bandung, Indonesia}
-}
-
 \maketitle
 
 \begin{abstract}
-Identitas digital \emph{self-sovereign} (SSI) menempatkan kendali identitas pada kepemilikan kunci privat, sehingga kehilangan perangkat berarti kehilangan identitas karena tidak ada administrator yang dapat mengatur ulang kredensial. Makalah ini memaparkan implementasi dan evaluasi prototipe pemulihan akun terdesentralisasi untuk sistem autentikasi lintas platform. Pengguna memiliki satu Decentralized Identifier (DID) yang dipakai untuk masuk ke dua aplikasi melalui penandatanganan \emph{challenge} EIP-712. Untuk pemulihan, sistem memakai \emph{recovery secret} yang terpisah dari kunci autentikasi dan dibagi dengan Shamir's Secret Sharing (SSS) $k$-dari-$n$ kepada beberapa \emph{guardian} dengan pemetaan acak; setiap share disegel dengan X25519, HKDF-SHA256, dan ChaCha20-Poly1305, sedangkan integritasnya dikomitmenkan lewat satu Merkle root. Smart contract DIDRegistry pada jaringan privat Hyperledger Besu QBFT berperan sebagai registri DID, penegak aturan pemulihan dua fase (permintaan \emph{permissionless}, eksekusi bertanda tangan setelah \emph{timelock}), dan jejak audit, tanpa pernah menyimpan share maupun rahasia. Evaluasi menunjukkan bahwa pada konfigurasi 3-dari-5 pemulihan berhasil dengan 3 share dan gagal dengan 2 share; operasi SSS di klien berada di bawah 1\,ms, login memiliki median 48\,ms, dan setiap transaksi pemulihan terkonfirmasi dalam sekitar 2\,detik. Sebanyak 28 sifat keamanan lulus uji otomatis, seluruh 20 kebutuhan fungsional terpenuhi, dan 16 dari 20 kebutuhan non-fungsional terpenuhi penuh.
+Kehilangan perangkat autentikasi dapat memutus akses ke beberapa layanan yang menggunakan identitas digital yang sama. Studi ini mengimplementasikan pemulihan akun dengan \emph{Decentralized Identifier} (DID) yang tetap dan kunci autentikasi yang dapat diganti. Rahasia pemulihan dibuat terpisah dan dibagi dengan Shamir's Secret Sharing. Kontrak pintar pada jaringan privat Hyperledger Besu menyimpan komitmen Merkle, mengatur penundaan serta otorisasi pemulihan, dan mencatat rotasi kunci. Klien merekonstruksi rahasia dari bagian tersegel yang dilepas setelah persetujuan \emph{guardian}. MetaMask dapat menandatangani autentikasi dan tindakan yang diteruskan oleh \emph{relayer}. Pada skenario lokal 3-dari-5, tiga bagian valid menghasilkan kunci pemulihan yang cocok ketika dua \emph{guardian} absen, sedangkan dua bagian gagal memenuhi ambang. Setelah rotasi, autentikasi dengan kunci lama dan penggunaan kembali sesi lama ditolak. Dari 30 pengukuran lokal, median autentikasi adalah 48,0 ms. Tiga pengukuran pemulihan menghasilkan median konfirmasi sekitar dua detik per transaksi, di luar penundaan konfigurasi dan waktu respons manusia. Hasil ini menunjukkan kesinambungan akses pada dua aplikasi simulasi yang menggunakan registri bersama.
 \end{abstract}
 
 \begin{IEEEkeywords}
-self-sovereign identity, decentralized identifier, pemulihan kunci, Shamir's Secret Sharing, Hyperledger Besu, smart contract
+blockchain privat, kontrak pintar, identitas terdesentralisasi, Shamir's Secret Sharing, pemulihan akun
 \end{IEEEkeywords}
 
-%=====================================================================
 \section{Pendahuluan}
-Identitas digital terdesentralisasi atau \emph{self-sovereign identity} (SSI) menempatkan kendali identitas pada pengguna: identitas dibuktikan dengan kepemilikan kunci privat, bukan dengan akun yang dikelola satu penyedia layanan~\cite{ambati2026sok}. Konsekuensinya, kunci privat menjadi titik lemah utama. Bila perangkat yang menyimpan kunci hilang atau rusak, tidak ada administrator yang dapat ``mereset \emph{password}'', sehingga identitas ikut hilang. Kajian SSI mengelompokkan masalah ini ke dalam \emph{key management} dan \emph{key recovery}, salah satu hambatan praktis terbesar adopsi SSI~\cite{ambati2026sok}.
+Penyedia identitas terpusat biasanya menangani autentikasi sekaligus pemulihan akun. \emph{Self-sovereign identity} (SSI) memberi pengguna kendali lebih besar atas cara membuktikan identitasnya, tetapi juga membebankan pengelolaan kunci kepada pengguna~\cite{ambati2026sok}. Jika satu identitas dipakai pada beberapa layanan, kehilangan kunci autentikasi berpotensi memutus seluruh akses sekaligus. Mengganti pengenal saat pemulihan juga dapat memutus pengaitan akun yang telah disimpan oleh tiap layanan.
 
-Makalah ini membangun dan mengevaluasi prototipe pemulihan akun terdesentralisasi untuk sistem autentikasi lintas platform. Objek yang dipulihkan adalah identitas (DID~\cite{w3cdid}) yang dipakai untuk masuk ke aplikasi lain, dalam prototipe ini Portal Klinik dan Pasar Digital, bukan dompet blockchain. Blockchain (Hyperledger Besu) berperan sebagai registri DID, penegak aturan pemulihan (\emph{timelock}, bukti kepemilikan, anti-\emph{replay}), dan jejak audit, tetapi tidak pernah menyimpan share maupun rahasia. Kontribusi makalah ini adalah sebagai berikut.
-\begin{itemize}
-\item Rancangan pemulihan dua fase yang memisahkan kunci autentikasi dari \emph{recovery secret}: permintaan pemulihan bersifat \emph{permissionless}, sedangkan eksekusi membutuhkan tanda tangan kunci hasil rekonstruksi SSS setelah \emph{timelock}, dengan masa kedaluwarsa dan hak pembatalan.
-\item Penerapan \emph{randomized sharing}: pemetaan share ke guardian diacak di perangkat, setiap share disegel ke guardian tujuan, rilis membutuhkan $k$ persetujuan guardian atas tiket yang terikat kunci transport perangkat, dan $k$ share dipilih acak oleh sistem.
-\item Smart contract \code{DIDRegistry} yang menyimpan sekitar 87~byte per identitas (alamat kunci dan satu Merkle root) tanpa admin, tanpa \emph{external call}, dan dengan seluruh otorisasi berbasis tanda tangan.
-\item Evaluasi terukur pada jaringan Besu QBFT empat validator dari tiga sisi: keberhasilan pemulihan (E1), waktu (E2), dan keamanan (E3), beserta status setiap kebutuhan fungsional dan non-fungsional.
-\end{itemize}
+\emph{Decentralized Identifier} (DID) menyediakan pengenal yang dapat diresolusi ke dokumen identitas yang memuat metode verifikasi~\cite{w3cdid}. Dalam kasus ini, aplikasi perlu menyepakati kunci mana yang berlaku untuk DID yang sama, termasuk setelah pemulihan. Registri pada blockchain privat menyediakan satu urutan pembaruan yang disepakati validator. Kontrak pintar dapat memeriksa otorisasi perubahan tersebut dan menyediakan jejak audit yang dibaca kedua aplikasi. Kunci privat dan bagian rahasia disimpan di luar blockchain.
 
-Bagian~II merangkum tinjauan pustaka, Bagian~III analisis dan kebutuhan, Bagian~IV rancangan sistem, Bagian~V implementasi, Bagian~VI evaluasi, dan Bagian~VII kesimpulan serta saran.
+Pertanyaan studi ini mencakup tiga hal. Pertama, apakah akses dapat dipulihkan ketika sebagian pemegang bagian rahasia tidak tersedia? Kedua, bagaimana sistem membedakan pembukaan permintaan dari kewenangan untuk mengganti kunci, dan berapa waktu yang dibutuhkan setiap tahap? Ketiga, apakah dua aplikasi menggunakan kunci baru secara konsisten dan menolak sesi lama? Kontribusi studi ini adalah prototipe yang mengaitkan ketiga persoalan itu dalam satu siklus hidup DID, beserta evaluasi fungsional, pengukuran latensi, dan pemeriksaan kondisi penolakan sepanjang siklus tersebut.
 
-%=====================================================================
 \section{Tinjauan Pustaka}
-\subsection{Self-Sovereign Identity}
-Ambati dkk.~\cite{ambati2026sok} memetakan permasalahan SSI dan menempatkan \emph{key management and protocols}, khususnya \emph{key recovery}, sebagai salah satu masalah utama. Pada sistem tersentralisasi, pengguna dapat menghubungi penyedia layanan untuk mengganti kredensial; pada identitas terdesentralisasi tidak ada pihak ketiga yang berwenang mengganti kunci. Kajian ini menjadi titik berangkat analisis masalah pada makalah ini.
+Shamir~\cite{shamir1979} memperkenalkan skema ambang yang memungkinkan rekonstruksi suatu rahasia dari sembarang $k$ dari $n$ bagian (\emph{share}). Dalam model skema tersebut, pengamatan terhadap kurang dari $k$ bagian tidak mengungkap rahasia. Sifat itu membantu menghadapi ketidaktersediaan sebagian pemegang bagian, sedangkan kebijakan otorisasi pemulihan harus ditentukan oleh sistem yang memakai skema tersebut.
 
-\subsection{Decentralized Identifier}
-W3C mendefinisikan DID sebagai pengenal yang dapat diresolusi menjadi dokumen berisi \emph{verification method}~\cite{w3cdid}. Prototipe ini memakai metode \code{did:sss} sederhana yang dokumennya disimpan di smart contract; resolusi dilakukan dengan satu pemanggilan \code{eth\_call}. Serialisasi dokumen penuh sesuai W3C dicatat sebagai pekerjaan lanjutan.
+Soltani, Nguyen, dan An~\cite{soltani2019} menerapkan Shamir's Secret Sharing (SSS) pada purwarupa dompet SSI berbasis Hyperledger Indy. Sistem kami menggunakan SSS untuk melindungi rahasia pemulihan yang terpisah dan menguji dampak rotasi terhadap autentikasi dua aplikasi. Pujari dkk.~\cite{pujari2023} mengintegrasikan kredensial terverifikasi dan pemulihan berbasis \emph{trustee} dengan PIN yang diingat pengguna dalam konteks kesehatan. Pada prototipe kami, \emph{guardian} menyetujui tiket yang terikat pada permintaan dan kunci transport, sementara kontrak memverifikasi tanda tangan dari hasil rekonstruksi.
 
-\subsection{Shamir's Secret Sharing}
-Shamir~\cite{shamir1979} mengusulkan skema ambang $k$-dari-$n$: rahasia dijadikan suku tetap polinomial acak berderajat $k-1$ atas field berhingga, dan setiap share adalah satu titik evaluasi polinomial. Sembarang $k$ share cukup untuk merekonstruksi rahasia dengan interpolasi Lagrange, sedangkan $k-1$ share tidak memberikan informasi apa pun tentang rahasia (kerahasiaan \emph{information-theoretic}).
+Kate dkk.~\cite{kate2026} mengusulkan ANARKey dengan \emph{bottom-up secret sharing}, yang memungkinkan bagian rahasia dibuat secara independen oleh anggota komunitas. Sistem kami memakai SSS standar, membagi rahasia dari satu klien, dan mengevaluasi bagaimana pelepasan bagian, rotasi, dan pencabutan sesi berinteraksi. Kajian Ambati dkk.~\cite{ambati2026sok} menempatkan kematangan protokol dan hambatan penggunaan sebagai tantangan penerapan SSI. Hal tersebut mendasari pengukuran terpisah atas komputasi, konfirmasi transaksi, dan waktu pengguna memperoleh persetujuan pemulihan.
 
-\subsection{Social Recovery}
-Gagasan pemulihan sosial (\emph{social recovery}) mempercayakan pemulihan kepada sekelompok pihak tepercaya milik pengguna (guardian), misalnya keluarga, perangkat lain, atau layanan penyimpanan. Pada makalah ini gagasan tersebut diwujudkan dengan SSS: setiap guardian memegang satu share \emph{recovery secret} tanpa mengetahui share yang dipegang pihak lain, sehingga tidak ada guardian tunggal yang dapat mengambil alih identitas.
+\section{Metodologi dan Rancangan Sistem}
+\subsection{Ruang Lingkup dan Pemilihan Blockchain}
+Prototipe melayani pemilik DID, dua aplikasi simulasi (Portal Klinik dan Pasar Digital), serta \emph{guardian} yang menyetujui rilis bagian pemulihan. Kedua aplikasi mengikat akun pada DID yang sama. Kebutuhan fungsional mencakup registrasi dan resolusi DID, autentikasi per aplikasi, pemulihan setelah kehilangan kunci, pencabutan sesi lama, serta audit. Kebutuhan nonfungsional yang diperiksa meliputi kerahasiaan data tersimpan, integritas bagian, ketersediaan saat sebagian \emph{guardian} absen, latensi, dan eksekusi tunggal.
 
-\subsection{Tanda Tangan Terstruktur di Ethereum}
-EIP-191~\cite{eip191} mendefinisikan format data bertanda tangan, sedangkan EIP-712~\cite{eip712} mendefinisikan \emph{hashing} dan penandatanganan data bertipe dengan pemisah domain (nama, versi, \code{chainId}, dan alamat kontrak). Pemisah domain inilah yang mencegah tanda tangan dipakai ulang pada aplikasi, chain, atau deployment lain.
-
-%=====================================================================
-\section{Analisis dan Kebutuhan}
-\subsection{Analisis Masalah}
-Pemulihan kunci terdesentralisasi harus menyeimbangkan empat tuntutan yang saling bertentangan. (1)~Pemilik yang kehilangan \emph{semua} kunci tetap harus bisa memulai pemulihan; jika memulai pemulihan membutuhkan kunci lama, kasus terburuk tidak pernah dapat dipulihkan, sehingga permintaan dibuat \emph{permissionless} dan otorisasi dipindah ke tahap eksekusi. (2)~Pihak lain tidak boleh mengambil alih identitas, sehingga eksekusi wajib bertanda tangan \emph{recovery key}, ada \emph{timelock}, dan pemilik dapat membatalkan. (3)~Tidak ada pihak tunggal yang memegang rahasia pemulihan, sehingga rahasia dibagi dengan SSS $k$-dari-$n$~\cite{shamir1979}. (4)~Blockchain publik dan permanen, sehingga chain hanya menyimpan alamat kunci publik dan satu Merkle root, tanpa share dan tanpa data pribadi.
-
-\subsection{Problem Statement}
-\emph{Evaluasi penggunaan algoritma Shamir's Secret Sharing dalam account recovery pada sistem autentikasi lintas platform terdesentralisasi.} Pernyataan ini dijabarkan menjadi tiga pertanyaan evaluasi: \textbf{E1}~apakah akun dapat dipulihkan utuh dengan $k$ dari $n$ share dan gagal dengan kurang dari $k$ share; \textbf{E2}~berapa waktu setiap langkah autentikasi dan pemulihan serta komponen mana yang dominan; \textbf{E3}~apakah sifat keamanan yang diklaim (anti-\emph{replay}, ambang, kerahasiaan share, otorisasi berbasis tanda tangan) benar-benar ditegakkan.
-
-\subsection{Kebutuhan Fungsional dan Non-Fungsional}
-Tabel~\ref{tab:req} meringkas 20 kebutuhan fungsional (FR) dan 20 kebutuhan non-fungsional (NFR) dari spesifikasi kelompok. Tiga redaksi diperbarui sesuai hasil diskusi dengan dosen dan implementasi: FR-13 (pemetaan share acak, bukan dipilih pengguna), serta NFR-14 dan NFR-15 (sistem tidak memakai oracle, sehingga yang dimaksud adalah relayer/backend).
-
-\begin{table*}[!t]
-\caption{Ringkasan kebutuhan fungsional dan non-fungsional}
-\label{tab:req}
-\centering\footnotesize
-\begin{tabularx}{\textwidth}{@{}l L l L@{}}
-\toprule
-\textbf{ID} & \textbf{Kebutuhan fungsional} & \textbf{ID} & \textbf{Kebutuhan non-fungsional}\\
-\midrule
-FR-01 & Registrasi identitas digital baru & NFR-01 & Kunci privat, \emph{recovery secret}, dan share tidak tersimpan \emph{plaintext} di server/chain\\
-FR-02 & Pembuatan pasangan kunci secara aman di perangkat & NFR-02 & Pembuatan kunci, pembagian, dan rekonstruksi dilakukan di perangkat\\
-FR-03 & Registrasi DID pada registri berbasis blockchain & NFR-03 & \emph{Challenge} acak, sekali pakai, dan bermasa berlaku\\
-FR-04 & Resolusi DID (kunci publik, \emph{verification method}, status) & NFR-04 & \emph{Challenge} terikat domain/identitas aplikasi\\
-FR-05 & Tampilan informasi identitas dan status pemulihan & NFR-05 & Komunikasi antarkomponen terenkripsi\\
-FR-06 & Login dengan DID dan tanda tangan \emph{challenge} & NFR-06 & Mitigasi OWASP Smart Contract Top 10~\cite{owasp}\\
-FR-07 & Verifikasi tanda tangan dengan kunci publik DID & NFR-07 & Pemulihan ditolak bila share valid kurang dari $k$\\
-FR-08 & Satu DID untuk minimal dua aplikasi & NFR-08 & Autentikasi $\le 3$\,detik di luar konfirmasi transaksi\\
-FR-09 & Penolakan autentikasi tidak sah (kedaluwarsa, dicabut, dipakai ulang) & NFR-09 & Waktu resolusi DID memadai untuk autentikasi\\
-FR-10 & Logout per aplikasi & NFR-10 & Pembagian dan rekonstruksi hemat sumber daya\\
-FR-11 & \emph{Recovery secret} terpisah dari kunci autentikasi & NFR-11 & Data on-chain minimal (gas dan ruang)\\
-FR-12 & Pembagian rahasia dengan SSS $k$-dari-$n$ & NFR-12 & Pulih selama tersedia minimal $k$ dari $n$ share\\
-FR-13 & Distribusi share aman ke guardian dengan pemetaan acak & NFR-13 & Semua aplikasi memakai \emph{verification method} terbaru\\
-FR-14 & Permintaan pemulihan dengan kunci publik baru & NFR-14 & Pesan kesalahan yang jelas (termasuk relayer/backend)\\
-FR-15 & Rekonstruksi lokal setelah $k$ share valid terkumpul & NFR-15 & \emph{Retry} saat relayer/chain tidak tersedia tanpa transaksi ganda\\
-FR-16 & Verifikasi bukti kepemilikan \emph{recovery secret} & NFR-16 & Satu permintaan pemulihan tidak dieksekusi dua kali\\
-FR-17 & Rotasi kunci publik pada dokumen DID & NFR-17 & Data pribadi tidak disimpan di chain\\
-FR-18 & Pencabutan kunci autentikasi lama & NFR-18 & Chain hanya menyimpan hash/\emph{commitment} share\\
-FR-19 & Sinkronisasi perubahan ke semua aplikasi & NFR-19 & Registrasi, rotasi, pencabutan, dan pemulihan dapat diaudit\\
-FR-20 & Pencatatan permintaan, pembatalan, dan hasil pemulihan on-chain & NFR-20 & Antarmuka menampilkan status tanpa mengekspos rahasia\\
-\bottomrule
-\end{tabularx}
-\end{table*}
-
-%=====================================================================
-\section{Rancangan Sistem}
-\subsection{Pemilihan Platform}
-Platform yang dipilih adalah Hyperledger Besu~\cite{besudocs}, klien Ethereum yang dapat dijalankan sebagai jaringan privat dengan konsensus \emph{proof of authority}. Alasannya: (1)~tanpa biaya, karena Besu \emph{open source} dan harga gas di jaringan privat nol, dengan relayer sebagai satu-satunya akun yang didanai di genesis; (2)~konsensus QBFT dengan validator yang dikenal, finalitas langsung pada operasi normal, dan periode blok tetap 2\,detik; dengan empat validator, jaringan mentoleransi satu validator bermasalah karena $n \ge 3f+1$~\cite{besuqbft}; (3)~jaringan privat cocok untuk eksperimen yang dapat diulang dan memberi privasi lebih tinggi; (4)~kompatibel EVM, sehingga kontrak Solidity yang sama dapat dipindahkan ke jaringan EVM lain. Ethereum publik/testnet ditolak karena membutuhkan ETH dan bergantung pada kondisi jaringan publik, sedangkan Hyperledger Fabric ditolak karena tidak kompatibel EVM secara bawaan. Genesis, termasuk daftar validator, dibangkitkan per mesin dengan perintah bawaan \code{besu operator generate-blockchain-config}~\cite{besudocs}; parameternya pada Tabel~\ref{tab:besu}.
-
-\begin{table}[!t]
-\caption{Parameter jaringan Besu}
-\label{tab:besu}
-\centering\footnotesize
-\begin{tabularx}{\columnwidth}{@{}l L@{}}
-\toprule
-\textbf{Parameter} & \textbf{Nilai}\\
-\midrule
-Klien & Hyperledger Besu 25.9.0\\
-Konsensus & QBFT, 4 validator (toleransi 1 node)\\
-\code{chainId} & 1337\\
-Periode blok & 2\,detik; \code{requesttimeoutseconds} 4\\
-\code{recoveryDelay} & 20\,detik pada demo (produksi 24--72\,jam)\\
-\code{recoveryWindow} & 600\,detik pada demo\\
-Relayer & Kunci baru per mesin; satu-satunya akun berdana\\
-\bottomrule
-\end{tabularx}
-\end{table}
+Jaringan privat Hyperledger Besu menggunakan konsensus QBFT dan empat validator dengan interval blok dua detik~\cite{besuqbft}. Kompatibilitas Ethereum Virtual Machine (EVM) memungkinkan penggunaan Solidity, Hardhat, dan antarmuka penandatangan Ethereum. Jaringan privat memungkinkan konfigurasi validator dan waktu blok untuk eksperimen. Keempat validator demo berada pada satu mesin, sehingga pengujian menggunakan konsensus QBFT tanpa menguji ketahanan terhadap kegagalan infrastruktur bersama.
 
 \subsection{Arsitektur dan Batas Kepercayaan}
-Prinsip utama arsitektur adalah bahwa backend \emph{tidak dipercaya memegang rahasia}. Server dapat menolak layanan atau menyensor transaksi, tetapi tidak dapat memalsukan login maupun pemulihan karena keduanya membutuhkan tanda tangan dari kunci yang tidak pernah dikirim ke server. Gambar~\ref{fig:arch} menunjukkan tiga zona: perangkat pengguna (frontend React dan pustaka kripto yang membuat kunci, membagi dan merekonstruksi rahasia, menyegel share, dan menandatangani), server semi-tepercaya (nginx, FastAPI, relayer, layanan guardian, PostgreSQL), dan jaringan Besu QBFT tempat \code{DIDRegistry} menyimpan dokumen DID, \emph{state machine} pemulihan, dan event audit. Pada prototipe, guardian disimulasikan di samping API dengan token masing-masing.
+Gambar~\ref{fig:architecture} merangkum komponen. Klien React dan TypeScript menangani pembuatan material pemulihan, rekonstruksi, dan antarmuka identitas serta audit. MetaMask dapat digunakan sebagai penanda tangan autentikasi~\cite{metamask}. FastAPI menyediakan antarmuka HTTP, meneruskan transaksi melalui akun \emph{relayer}, dan membaca status resmi dari node Besu. PostgreSQL menyimpan tantangan autentikasi, sesi, tiket, bagian tersegel, dan penguncian transaksi per DID. Guardian pada demo memakai token masing-masing, dengan operasi persetujuan yang dijalankan oleh API.
 
 \begin{figure}[!t]
 \centering
-\includegraphics[width=\columnwidth]{arsitektur.png}
-\caption{Arsitektur komponen: perangkat pengguna, server semi-tepercaya, dan jaringan Besu QBFT empat validator.}
-\label{fig:arch}
+\begin{tikzpicture}[
+  block/.style={draw, rounded corners=1pt, align=center, font=\footnotesize,
+    inner xsep=1.5mm, inner ysep=1.7mm},
+  link/.style={<->, >=Latex, semithick},
+  annotation/.style={font=\scriptsize, fill=white, inner sep=1pt}
+]
+  \node[block, text width=69mm] (client) at (0,0)
+    {\textbf{Browser pemilik DID}\\React, SSS/Merkle, MetaMask atau kunci demo};
+  \node[block, text width=69mm] (server) at (0,-1.63)
+    {\textbf{FastAPI dan relayer}\\Tantangan login, persetujuan guardian, pengiriman transaksi};
+  \node[block, text width=31mm] (database) at (-1.91,-3.35)
+    {\textbf{PostgreSQL}\\Sesi, tiket, bagian tersegel};
+  \node[block, text width=31mm] (chain) at (1.91,-3.35)
+    {\textbf{Besu QBFT}\\DIDRegistry dan log audit};
+  \draw[link] (client) -- node[annotation, right] {HTTP/JSON} (server);
+  \draw[link] ([xshift=-19.1mm]server.south) -- node[annotation, right] {SQL} (database);
+  \draw[link] ([xshift=19.1mm]server.south) -- node[annotation, right] {JSON-RPC} (chain);
+\end{tikzpicture}
+\caption{Arsitektur prototipe. Browser memegang material pemulihan, API mengatur pelepasan bagian tersegel, dan Besu menyimpan status identitas serta peristiwa audit.}
+\label{fig:architecture}
 \end{figure}
 
-\subsection{Model Identitas}
-DID berbentuk \code{did:sss:0x}$\langle$20 byte acak$\rangle$ dan sengaja tidak diturunkan dari kunci autentikasi: tujuan pemulihan adalah mengganti kunci, dan bila DID ikut berubah, semua keterikatan aplikasi, sesi, dan referensi share akan rusak. Kunci registri on-chain adalah \code{keccak256(utf8(did))}. Sistem memakai dua rahasia independen: \emph{kunci autentikasi} secp256k1 yang dibuat di perangkat (hanya alamatnya, \code{authKey}, dipublikasikan) dan \emph{recovery secret} 32 byte acak yang direduksi ke rentang $[1, q-1]$ dengan $q$ orde grup secp256k1~\cite{sec2}. Karena \emph{recovery secret} sendiri adalah kunci privat yang sah, hasil rekonstruksi dapat langsung menandatangani transaksi rotasi; alamatnya disimpan sebagai \code{recoveryKey}. Kehilangan kunci autentikasi tidak membuka \emph{recovery secret}, dan bocornya satu share tidak membuka keduanya.
+\subsection{Registrasi dan Autentikasi}
+Klien membentuk DID acak berawalan \code{did:sss:}. \emph{Identifier} itu independen dari kunci autentikasi, sehingga pengaitan akun tetap berlaku ketika kunci berubah. Registri mengindeks dokumen dengan Keccak-256 atas DID dan menyimpan alamat autentikasi, alamat pemulihan, akar Merkle, $k$, $n$, waktu pembuatan dan pembaruan, versi, serta status aktif. Representasi tersebut khusus prototipe dan memiliki skema yang lebih sederhana daripada model resolusi dan dokumen DID Core W3C.
 
-\subsection{Shamir's Secret Sharing}
-Implementasi bekerja di field prima berorde $q$. Perangkat memilih polinomial acak berderajat $k-1$ dengan suku tetap sama dengan rahasia $s$, lalu mengevaluasinya di $x = 1,\dots,n$:
+Untuk registrasi, klien menandatangani digest EIP-191 yang mengikat parameter dokumen, ID jaringan, dan alamat kontrak~\cite{eip191}. Kontrak memverifikasi tanda tangan terhadap alamat autentikasi yang didaftarkan. Untuk login, API membuat tantangan EIP-712 berisi DID, identitas aplikasi, \emph{nonce}, waktu penerbitan, dan waktu kedaluwarsa~\cite{eip712}. Domain memuat ID jaringan dan alamat kontrak. API memeriksa tantangan yang berlaku serta tanda tangan terhadap kunci autentikasi terkini, mengonsumsi tantangan, lalu menerbitkan sesi per aplikasi. Setiap pemeriksaan sesi membaca kunci dan status terkini agar rotasi dapat membatalkan sesi yang dibuat dengan kunci lama.
+
+\subsection{Ambang, Komitmen, dan Persetujuan Guardian}
+Klien membangkitkan skalar pemulihan $s$ yang independen dari kunci autentikasi. Untuk orde grup secp256k1 $q$, klien bekerja di medan $\mathbb{F}_q$ dan membagi $s$ dengan polinomial berikut.
 \begin{equation}
-f(x) = s + a_1 x + \dots + a_{k-1} x^{k-1} \pmod q,
+  f(x)=s+\sum_{j=1}^{k-1}a_j x^j \pmod q.
+  \label{eq:split}
 \end{equation}
-sehingga share ke-$i$ adalah pasangan $(i, f(i))$, dengan koefisien $a_1,\dots,a_{k-1}$ diambil seragam dari CSPRNG. Konfigurasi $k=1$ ditolak karena share 1-dari-$n$ sama dengan salinan rahasia; kontrak juga mensyaratkan $k \ge 2$ dan $n \ge k$. Dari himpunan $S$ berisi $k$ share $(x_j, y_j)$, rahasia direkonstruksi dengan interpolasi Lagrange di $x=0$:
+Implementasi mengambil koefisien $a_j$ dari skalar acak tak nol. Bagian ke-$i$ adalah $(i,f(i))$ dengan indeks berbeda dan bukan nol. Dari himpunan indeks $I$ yang berisi $k$ bagian valid, klien menghitung $s=f(0)$ dengan interpolasi Lagrange~\cite{shamir1979}.
 \begin{equation}
-s = f(0) = \sum_{j\in S} y_j \prod_{\substack{m\in S\\ m\ne j}} \frac{x_m}{x_m - x_j} \pmod q.
+  f(0)=\sum_{i\in I} f(i)
+  \prod_{\substack{j\in I\\j\ne i}}\frac{-j}{i-j}\pmod q.
+  \label{eq:combine}
 \end{equation}
-Invers modular dihitung dengan teorema kecil Fermat, $a^{-1} = a^{q-2} \bmod q$. Rekonstruksi memerlukan $O(k^2)$ operasi field dan merupakan satu-satunya langkah yang tumbuh superlinear. Gambar~\ref{fig:sss} mengilustrasikan konfigurasi 3-dari-5 yang dipakai pada demo.
 
-\begin{figure}[!t]
-\centering
-\includegraphics[width=\columnwidth]{sss_ilustrasi.png}
-\caption{Ilustrasi SSS 3-dari-5: polinomial derajat 2 dengan $f(0)$ = rahasia; digambar di bilangan riil hanya untuk visualisasi, implementasi bekerja modulo $q$.}
-\label{fig:sss}
-\end{figure}
+Setiap daun Merkle mengikat indeks dan nilai bagian. Klien menyegel setiap bagian beserta bukti Merkle untuk satu \emph{guardian} yang dipilih melalui pemetaan acak. Penyegelan menggunakan X25519 untuk pertukaran kunci, HKDF-SHA256 untuk derivasi kunci, dan ChaCha20-Poly1305 untuk enkripsi terautentikasi~\cite{rfc7748,rfc5869,rfc8439}. Klien mengirim ciphertext dan tanda tangan pemilik atas deposit. Kontrak hanya menerima akar Merkle sebagai komitmen bagian rahasia.
 
-\subsection{Merkle Commitment Share}
-Agar perangkat dapat menolak share palsu tanpa menyimpan share di chain, setiap set share dikomitmenkan dalam satu Merkle root~\cite{merkle1988} (Gambar~\ref{fig:merkle}). Daun dan simpul didefinisikan sebagai
-\begin{align}
-L_i &= \mathrm{keccak256}(i \,\|\, y_i),\\
-H(a,b) &= \mathrm{keccak256}(\min(a,b) \,\|\, \max(a,b)),
-\end{align}
-dengan indeks 1 byte dan nilai share 32 byte; bila jumlah simpul pada suatu tingkat ganjil, simpul terakhir diduplikasi. Hanya root 32 byte yang masuk ke dokumen DID sebagai \code{shareRoot}, dan setiap envelope membawa bukti Merkle untuk share-nya. Sebelum interpolasi, perangkat menghitung ulang daun dari share itu sendiri dan memverifikasinya terhadap \code{shareRoot} yang dibaca dari chain, sehingga share yang dimanipulasi, atau share palsu yang menumpang bukti asli, langsung ditolak. Satu root menggantikan $n$ hash share, sehingga biaya on-chain konstan dan tidak ada metadata per guardian di ledger publik (NFR-11, NFR-18).
+Saat pemulihan, klien membuat tiket dengan kunci transport baru dan memeriksa kode verifikasi yang diturunkan dari DID, ID permintaan, dan kunci publik transport. Pemilik menyampaikan kode itu ke \emph{guardian} melalui kanal terpisah. Setiap persetujuan memakai token \emph{guardian} yang bersangkutan dan mengemas ulang bagiannya untuk klien peminta. Ketika ambang persetujuan tercapai, API memilih $k$ bagian dari persetujuan yang valid. Klien membukanya, menghitung ulang daun Merkle, memeriksa bukti terhadap akar di registri, lalu menerapkan~\eqref{eq:combine}. Klien hanya memakai hasil rekonstruksi jika alamat secp256k1 yang diturunkan cocok dengan alamat pemulihan terkini di registri.
 
-\begin{figure}[!t]
-\centering
-\includegraphics[width=0.72\columnwidth]{merkle.png}
-\caption{Pohon Merkle untuk 5 share; hanya \code{shareRoot} yang disimpan on-chain.}
-\label{fig:merkle}
-\end{figure}
-
-\subsection{Penyegelan Share}
-Setiap share dikirim ke guardian dalam envelope tersegel (\emph{sealed box}) yang diimplementasikan identik di browser dan backend. Pengirim membuat pasangan kunci X25519 sementara $(e, E)$ dan melakukan pertukaran Diffie--Hellman~\cite{rfc7748} dengan kunci publik penerima $R$. Kunci simetris diturunkan dengan HKDF-SHA256~\cite{rfc5869}:
-\begin{equation}
-\begin{aligned}
-K = \mathrm{HKDF}\big(&\mathrm{X25519}(e, R);\ \text{salt}=E\,\|\,R;\\
-&\text{info}=\texttt{sss-did sealed share v1}\big).
-\end{aligned}
-\end{equation}
-Isi envelope (share dan bukti Merkle) dienkripsi dengan ChaCha20-Poly1305~\cite{rfc8439} memakai nonce acak 12 byte dan \emph{associated data} \code{sss-did/sealed/v1}$\,\|\,E\,\|\,R$, sehingga envelope tidak dapat dipindahkan ke penerima lain. Format kawatnya adalah \code{SD1}$\,\|\,E$ (32 byte) $\|$ nonce (12 byte) $\|$ ciphertext + tag (16 byte). Kunci privat X25519 setiap guardian juga disegel saat disimpan dengan kunci HKDF-SHA256 dari token guardian (salt berupa master key server), dan server tidak menyimpan token, sehingga dump database maupun master key saja tidak membuka kotak mana pun.
-
-\subsection{Alur Registrasi}
-Semua bahan rahasia dibuat di perangkat (Gambar~\ref{fig:seq1}, kiri). Perangkat menandatangani digest registrasi EIP-191~\cite{eip191} atas \code{keccak256(abi.encode(TYPEHASH, parameter, chainId, registry))}, lalu relayer mengirim transaksi \code{register} dan membayar gas. Karena seluruh parameter berada di dalam digest bertanda tangan, relayer tidak dapat menggantinya, dan digest tidak dapat dipakai ulang di chain atau deployment lain. Setelah DID terdaftar, perangkat mengambil kunci publik guardian, mengacak pemetaan share ke guardian dengan Fisher--Yates \emph{shuffle} berbasis CSPRNG, menyegel setiap envelope, dan mengirim hanya ciphertext dalam deposit yang ditandatangani kunci autentikasi. Server memeriksa jumlah envelope, satu envelope per guardian, dan kecocokan root; perangkat kemudian membuang set share \emph{plaintext}.
-
-\subsection{Alur Autentikasi Lintas Platform}
-Login berbentuk \emph{challenge-response} dengan pesan EIP-712~\cite{eip712} \code{Login\{did, app, nonce, issuedAt, expiresAt\}} pada domain \code{\{name:"SSS DID Auth", version:"1", chainId, verifyingContract\}} dengan \code{verifyingContract} berisi alamat registri (Gambar~\ref{fig:seq1}, kanan). Nonce 32 byte dibuat dengan CSPRNG dan berlaku 120\,detik. Server memeriksa secara berurutan: \emph{challenge} ada, belum dipakai, belum kedaluwarsa, DID terdaftar dan aktif, dan penanda tangan yang dipulihkan sama dengan \code{authKey} on-chain; baru kemudian \emph{challenge} dihapus dan sesi (token acak, TTL 900\,detik) diterbitkan. Karena \code{app} termasuk dalam pesan bertanda tangan, tanda tangan untuk Portal Klinik tidak berlaku di Pasar Digital (NFR-04). Sesi disimpan di PostgreSQL dan setiap pemeriksaan sesi membandingkan kunci pembuka sesi dengan \code{authKey} terbaru, sehingga begitu kunci dirotasi semua sesi lama mati. Login tidak menunggu transaksi dan hanya membutuhkan satu \code{eth\_call}.
-
-\begin{figure*}[!t]
-\centering
-\includegraphics[height=0.40\textheight]{seq_registrasi.png}\hfill
-\includegraphics[height=0.40\textheight]{seq_autentikasi.png}
-\caption{Sequence diagram registrasi DID dengan distribusi share acak (kiri) dan autentikasi lintas platform dengan satu DID pada dua aplikasi (kanan).}
-\label{fig:seq1}
-\end{figure*}
-
-\subsection{Alur Pemulihan}
-Pemulihan berjalan dalam lima tahap (Gambar~\ref{fig:seq2}).
-\begin{enumerate}
-\item \emph{Permintaan.} Perangkat baru membuat kunci autentikasi, \emph{recovery secret}, set share, dan root baru, lalu membuka permintaan \code{initiateRecovery}. Permintaan ini \emph{permissionless}, belum mengubah apa pun, dan memulai \emph{timelock}.
-\item \emph{Tiket share.} Perangkat membuat kunci transport X25519 sementara dan membuka tiket yang mengikat kunci itu ke permintaan on-chain. Kedua sisi menurunkan kode verifikasi 40 bit \code{XXXX-XXXX} (SHA-256 atas DID, \emph{request id}, dan kunci transport); perangkat menolak kode server yang berbeda.
-\item \emph{Persetujuan guardian.} Pemilik membacakan kode kepada guardian melalui jalur lain. Setiap guardian masuk dengan tokennya sendiri dan menyetujui tiket hanya bila kodenya cocok; API membuka kunci guardian, membungkus ulang share ke kunci transport tiket, lalu membuang kunci.
-\item \emph{Rilis acak.} Setelah $k$ persetujuan, API menyerahkan $k$ share terbungkus ulang yang dipilih acak dari guardian yang menyetujui. Tiket mati bersama permintaannya.
-\item \emph{Rekonstruksi dan eksekusi.} Perangkat membuka kotak, memverifikasi setiap share terhadap \code{shareRoot}, merekonstruksi rahasia di memori, dan memastikan alamatnya sama dengan \code{recoveryKey}. Setelah \emph{timelock} habis, perangkat menandatangani digest rotasi dan relayer mengirim \code{executeRecovery}; kunci lama beserta sesinya langsung tidak berlaku, dan set share baru dideposit.
-\end{enumerate}
-Bila perangkat pemilik hilang dan ada permintaan milik orang lain yang terbuka, pemilik membuka tiket pada permintaan itu, merekonstruksi \emph{recovery key} dari share yang dirilis guardian, membatalkan permintaan tersebut, lalu membuka permintaannya sendiri.
-
-\begin{figure*}[!t]
-\centering
-\includegraphics[height=0.40\textheight]{seq_pemulihan_a.png}\hfill
-\includegraphics[height=0.40\textheight]{seq_pemulihan_b.png}
-\caption{Sequence diagram pemulihan: permintaan, tiket share, dan persetujuan guardian (kiri); rilis share acak, rekonstruksi lokal, dan \code{executeRecovery} (kanan).}
-\label{fig:seq2}
-\end{figure*}
-
-\subsection{State Machine Permintaan Pemulihan}
-Gambar~\ref{fig:sm} menunjukkan siklus hidup satu permintaan. Status EXPIRED tidak disimpan sebagai \emph{flag}, melainkan diturunkan dari waktu blok (\code{block.timestamp > expiresAt}), sehingga permintaan yang tidak dieksekusi berhenti memblokir DID tanpa transaksi tambahan. Rancangan dua fase ini memastikan bahwa (1)~pemilik yang kehilangan semua kunci tetap dapat memulai, (2)~pemilik yang masih memegang kunci autentikasi dapat membatalkan permintaan penyerang selama \emph{timelock}, (3)~permintaan sampah tidak mengunci DID selamanya karena kedaluwarsa dan dapat dibatalkan \emph{recovery key}, dan (4)~otorisasi sebenarnya adalah tanda tangan pada eksekusi.
-
-\begin{figure}[!t]
-\centering
-\includegraphics[width=\columnwidth]{state_machine.png}
-\caption{State machine permintaan pemulihan: PENDING $\rightarrow$ CANCELLED / EXECUTED / EXPIRED.}
-\label{fig:sm}
-\end{figure}
-
-\subsection{Model Ancaman}
-Penyerang yang menguasai server atau relayer dapat menyensor tetapi tidak dapat memalsukan, karena semua otoritas berbasis tanda tangan. Penyerang yang menguasai hingga $k-1$ guardian tidak mendapat informasi tentang rahasia~\cite{shamir1979}. Pengulangan tanda tangan login dicegah nonce sekali pakai dan pengikatan aplikasi; pengulangan rotasi dicegah \emph{request id}, \code{chainId}, alamat registri, dan \emph{flag} \code{executed}. Permintaan pemulihan jahat tidak berdampak sebelum ditandatangani \emph{recovery key}, dan penarikan share DID orang lain membutuhkan $k$ persetujuan guardian atas tiket yang terikat kunci transport peminta. Risiko yang tersisa dan sengaja didokumentasikan: perangkat curian beserta kunci autentikasinya dapat membatalkan pemulihan yang sah; guardian yang berkolusi di atas ambang dapat mengambil alih identitas; relayer dapat menyensor atau membocorkan metadata; dan karena guardian disimulasikan di samping API, proses API yang dibobol dapat melihat kunci guardian saat guardian itu menyetujui.
-
-%=====================================================================
-\section{Implementasi}
-\subsection{Technology Stack}
-Tabel~\ref{tab:stack} merangkum stack final. Backend ditetapkan Python 3.12/FastAPI karena pustaka Ethereum-nya matang (\code{web3.py} dan \code{eth\_account}), sedangkan kriptografi sisi perangkat tetap TypeScript karena harus berjalan di browser. Sistem tidak memakai oracle: semua keputusan kontrak dapat diverifikasi dari tanda tangan dan \code{block.timestamp}.
+\subsection{Kontrak Pintar dan Siklus Pemulihan}
+Tabel~\ref{tab:contract} merangkum operasi utama. Pemilik yang kehilangan kunci masih dapat membuka permintaan karena \code{initiateRecovery} tidak mensyaratkan tanda tangan pemilik. Permintaan mengikat calon alamat autentikasi dan pemulihan, komitmen baru, serta konfigurasi ambang. Eksekusi membutuhkan tanda tangan kunci pemulihan terkini, ID permintaan terbaru, dan waktu yang berada dalam jendela eksekusi. Kunci autentikasi atau kunci pemulihan terkini dapat membatalkan permintaan. Setelah eksekusi, kontrak memperbarui kedua alamat serta konfigurasi pemulihan, menaikkan versi, dan menandai permintaan selesai.
 
 \begin{table}[!t]
-\caption{Technology stack}
-\label{tab:stack}
+\caption{Operasi dan peristiwa utama DIDRegistry}
+\label{tab:contract}
 \centering\footnotesize
-\begin{tabularx}{\columnwidth}{@{}l L@{}}
+\begin{tabularx}{\columnwidth}{@{}lL@{}}
 \toprule
-\textbf{Lapisan} & \textbf{Teknologi}\\
+Operasi & Otorisasi dan peristiwa \\
 \midrule
-Frontend & React 19 + Vite, TypeScript; \code{@noble/curves}, \code{@noble/hashes}, \code{@noble/ciphers}, ethers v6\\
-Pustaka kripto & \code{@sss/crypto} (TypeScript): Shamir di field orde secp256k1, Merkle commitment, helper DID; vitest\\
-Backend & Python 3.12 + FastAPI: challenge, verifikasi, resolusi DID, relayer, kotak share tersegel, tiket, konsol guardian; pytest\\
-Smart contract & Solidity 0.8.24, Hardhat (\code{DIDRegistry.sol})\\
-Blockchain & Hyperledger Besu 25.9.0, QBFT 4 validator\\
-Database & PostgreSQL 16\\
-Deployment & Docker Compose (4 node Besu, PostgreSQL, API, nginx); titik masuk \code{scripts/stack.sh}\\
+\code{register} & Tanda tangan alamat autentikasi yang didaftarkan. \code{DIDRegistered}. \\
+\code{initiateRecovery} & DID aktif dan tanpa permintaan terbuka. \code{RecoveryInitiated}. \\
+\code{cancelRecovery} & Kunci autentikasi atau pemulihan aktif. \code{RecoveryCancelled}. \\
+\code{executeRecovery} & Kunci pemulihan dan jendela waktu valid. \code{RecoveryExecuted}, \code{KeyRotated}. \\
+\code{rotateAuthKey} & Kunci autentikasi aktif. \code{KeyRotated}. \\
+\code{deactivate} & Kunci pemulihan aktif. \code{DIDDeactivated}. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\subsection{Smart Contract}
-\code{DIDRegistry.sol} adalah satu-satunya kontrak sistem. Kontrak tidak melakukan \emph{external call}, tidak memakai \code{delegatecall}, tidak memiliki admin/\emph{owner}, dan tidak mempercayai \code{msg.sender}: setiap aksi diotorisasi tanda tangan EIP-191 atas digest yang mengikat \code{chainId} dan alamat registri. Struktur dokumen DID (Listing~\ref{lst:doc}) hanya berisi alamat, root, dan metadata siklus hidup, sekitar 87 byte per identitas. Tabel~\ref{tab:method} merangkum method dan otorisasinya, sedangkan Tabel~\ref{tab:event} merangkum event yang menjadi sumber jejak audit.
+\section{Implementasi dan Evaluasi}
+\subsection{Implementasi dan Integrasi Wallet}
+Repositori mengorganisasi aplikasi di \path{apps/web}, kontrak serta konfigurasi Hardhat di \path{packages/contracts}, dan layanan off-chain di \path{services/api}. Pustaka SSS dan Merkle berada di \path{packages/crypto}. Docker Compose dan \path{scripts/stack.sh} mengorkestrasi jaringan, basis data, API, dan frontend. Antarmuka memuat status jaringan, hash transaksi, hasil resolusi DID, progres tiket, serta peristiwa yang dibaca dari kontrak. Kode dan instrumen evaluasi tersedia di repositori proyek~\cite{repo}.
 
-\begin{lstlisting}[float=!t, caption={Struct \code{DIDDocument} pada \code{DIDRegistry.sol}}, label={lst:doc}]
-struct DIDDocument {
-    address authKey;     // verifikasi login semua aplikasi
-    address recoveryKey; // alamat recovery secret (SSS)
-    bytes32 shareRoot;   // Merkle root commitment share
-    uint8   threshold;   // k
-    uint8   shareCount;  // n
-    uint64  createdAt;
-    uint64  updatedAt;
-    uint32  version;     // mulai 1, +1 tiap rotasi
-    bool    active;
-}
-\end{lstlisting}
+Untuk mode MetaMask, frontend menemukan penyedia EIP-1193, meminta alamat akun, serta memeriksa akun dan jaringan sebelum penandatanganan. Dompet menandatangani registrasi, pembatalan dan rotasi yang diotorisasi kunci autentikasi, serta deposit bagian melalui \code{personal\_sign}. Login menggunakan \code{eth\_signTypedData\_v4}. Kunci privat autentikasi tetap berada di MetaMask. Relayer membawa tanda tangan ke kontrak dan membayar gas. Pemulihan tetap diotorisasi oleh kunci hasil rekonstruksi. Pada pemulihan ke alamat MetaMask baru, persetujuan tanda tangan deposit diperoleh sebelum transaksi rotasi dikirim. Jika konfirmasi transaksi telah diterima tetapi deposit gagal, klien menyimpan permintaan deposit yang sudah ditandatangani agar dapat dikirim ulang.
 
-\begin{table*}[!t]
-\caption{Method utama DIDRegistry}
-\label{tab:method}
-\centering\footnotesize
-\begin{tabularx}{\textwidth}{@{}P{0.33\textwidth} P{0.19\textwidth} L@{}}
-\toprule
-\textbf{Method} & \textbf{Otorisasi} & \textbf{Fungsi}\\
-\midrule
-\code{register(didHash, authKey, recoveryKey, shareRoot, k, n, sig)} & Tanda tangan \code{authKey}; dikirim relayer & Mendaftarkan DID dengan \code{version} = 1; emit \code{DIDRegistered}\\
-\code{initiateRecovery(didHash, newAuthKey, newRecoveryKey, newShareRoot, k, n)} & Siapa saja & Membuka permintaan dan memulai \emph{timelock}; ditolak bila masih ada permintaan terbuka\\
-\code{cancelRecovery(didHash, requestId, sig)} & \code{authKey} atau \code{recoveryKey} & Membatalkan permintaan terbuka dengan \code{requestId} terbaru\\
-\code{executeRecovery(didHash, requestId, sig)} & \code{recoveryKey} (rahasia hasil rekonstruksi) & Merotasi \code{authKey}, \code{recoveryKey}, \code{shareRoot}, $k$, $n$ setelah \emph{timelock} dan sebelum \code{expiresAt}; \code{version} bertambah 1\\
-\code{rotateAuthKey(didHash, newAuthKey, sig)} & \code{authKey} saat ini & Rotasi sukarela; \emph{recovery key} dan set share tetap\\
-\code{deactivate(didHash, sig)} & \code{recoveryKey} & Menonaktifkan DID permanen; perangkat curian tidak dapat ``membakar'' identitas\\
-\code{getDocument}, \code{getRecovery}, \code{isAuthKey}, \code{*Digest} & \emph{View}, siapa saja & Resolusi DID, status pemulihan, dan digest yang harus ditandatangani\\
-\bottomrule
-\end{tabularx}
-\end{table*}
+\subsection{Integrasi Off-Chain dan API}
+Off-chain mencakup autentikasi, tiket \emph{guardian}, dan penyimpanan bagian terenkripsi. Kontrak memutuskan perubahan status dari tanda tangan, data registri, dan waktu blok. Karena alur ini tidak memasukkan nilai dari sumber data eksternal sebagai dasar keputusan kontrak, prototipe tidak memiliki oracle eksternal. JSON-RPC dipakai untuk membaca status on-chain dan mengirim transaksi, sehingga integrasi tersebut belum memenuhi butir oracle eksternal pada spesifikasi umum.
+
+Tabel~\ref{tab:api} merangkum antarmuka HTTP dan bentuk JSON untuk alur off-chain. Tipe \code{requestId} adalah string desimal. Server mengembalikan objek \code{\{error, code\}} ketika syarat permintaan gagal. Contohnya adalah HTTP 403 untuk persetujuan di bawah ambang, 410 untuk tiket kedaluwarsa atau ditutup, 409 ketika relayer sedang memproses transaksi lain untuk DID tersebut, dan 429 ketika kuota relayer tercapai. Klien menampilkan kesalahan dan operator dapat mencoba kembali tindakan yang masih berlaku. Prototipe menggunakan satu jalur RPC tanpa \emph{failover} otomatis.
 
 \begin{table}[!t]
-\caption{Event DIDRegistry (sumber jejak audit)}
-\label{tab:event}
+\caption{Antarmuka JSON untuk alur utama}
+\label{tab:api}
 \centering\footnotesize
-\begin{tabularx}{\columnwidth}{@{}l L@{}}
+\begin{tabularx}{\columnwidth}{@{}p{0.43\columnwidth}L@{}}
 \toprule
-\textbf{Event} & \textbf{Dipancarkan oleh}\\
+Metode dan rute & Field JSON utama \\
 \midrule
-\code{DIDRegistered} & \code{register}\\
-\code{RecoveryInitiated} & \code{initiateRecovery}\\
-\code{RecoveryCancelled} & \code{cancelRecovery}\\
-\code{RecoveryExecuted} & \code{executeRecovery}\\
-\code{KeyRotated} & \code{executeRecovery}, \code{rotateAuthKey}\\
-\code{DIDDeactivated} & \code{deactivate}\\
+GET \path{did/{did}}
+  & Respons \code{document}, \code{recovery}, \code{chainId}. \\
+POST \path{auth/challenge}
+  & Masukan \code{did}, \code{appId}. Respons \code{challengeId}, \code{typedData}. \\
+POST \path{auth/verify}
+  & Masukan \code{challengeId}, \code{signature}. Respons \code{session}. \\
+POST \path{shares/deposit}
+  & Masukan \code{did}, \code{shareRoot}, \code{envelopes}, \code{signature}. Tiap amplop berisi \code{guardianId} dan \code{ciphertext}. \\
+POST \path{recovery/tickets}
+  & Masukan \code{did}, \code{requestId}, \code{transportPublicKey}. Respons \code{ticketId}, \code{code}, \code{threshold}, \code{holders}. \\
+POST \path{guardian/tickets/}\newline\path{{ticketId}/approve}
+  & Header \code{X-Guardian-Token}. Respons \code{approvals}, \code{ready}. \\
+POST \path{recovery/tickets/}\newline\path{{ticketId}/shares}
+  & Respons \code{ticketId}, \code{count}, dan \code{shares} dengan \code{guardianId}, \code{label}, \code{ciphertext}. \\
+POST \path{recovery/execute}
+  & Masukan \code{did}, \code{requestId}, \code{signature}. Respons \code{txHash}, \code{document}. \\
+GET \path{audit/{did}}
+  & Respons \code{events} berisi tipe, hash transaksi, nomor blok, dan data peristiwa. \\
 \bottomrule
+\multicolumn{2}{@{}l@{}}{Seluruh rute diawali \path{/api/}.}
 \end{tabularx}
 \end{table}
 
-Fungsi \code{executeRecovery} mengikuti pola \emph{checks-effects}: DID terdaftar dan aktif, ada permintaan yang belum dieksekusi/dibatalkan, \code{requestId} adalah yang terbaru, \emph{timelock} sudah lewat, permintaan belum kedaluwarsa, dan penanda tangan digest sama dengan \code{recoveryKey}; baru kemudian state ditimpa, \code{version} dinaikkan, dan dua event dipancarkan. Mitigasi OWASP Smart Contract Top 10~\cite{owasp} (NFR-06) mencakup: kontrol akses berbasis tanda tangan tanpa admin; digest terikat \code{chainId}, alamat registri, \code{requestId}, dan \code{version} untuk mencegah \emph{replay}; penolakan tanda tangan dengan $s > q/2$ atau $v \notin \{27, 28\}$ (\emph{malleability}); tanpa \emph{external call} sehingga bebas \emph{reentrancy}; \emph{checked arithmetic} Solidity 0.8; satu permintaan terbuka per DID dengan masa kedaluwarsa untuk mencegah DoS; dan validasi masukan ($2 \le k \le n \le 255$, alamat bukan nol, \code{authKey} $\ne$ \code{recoveryKey}). Kegagalan dilaporkan sebagai \emph{custom error} seperti \code{InvalidSignature}, \code{TimelockActive}, \code{RecoveryExpired}, dan \code{RecoveryPending}.
+\subsection{Keberhasilan Pemulihan dan Konsistensi (E1)}
+Pengujian \emph{end-to-end} terdokumentasi menjalankan registrasi, login, dan pemulihan pada Besu dengan API serta basis data aktif~\cite{evaluation}. Pada konfigurasi 3-dari-5, tiga bagian valid merekonstruksi skalar yang cocok dengan alamat pemulihan, walaupun dua \emph{guardian} tidak berpartisipasi. Data uji mencakup penolakan rilis sebelum ambang persetujuan, rekonstruksi dari dua bagian yang tidak cocok dengan alamat pemulihan, dan bukti Merkle yang gagal ketika bagian berubah. Hasil fungsional adalah hasil skenario uji, sehingga tidak mengestimasi tingkat keberhasilan pada populasi pengguna.
 
-\subsection{Backend, Relayer, dan Integrasi Off-chain}
-Backend mengirim transaksi atas nama pengguna dan membayar gas melalui \code{web3.py}. Karena setiap transaksi membawa tanda tangan pengguna, relayer tidak dapat mengubah parameter. Tabel \code{relay\_locks} memastikan hanya satu transaksi per DID yang berjalan (409 \code{busy}), dilengkapi kuota 30 transaksi/jam per IP dan \emph{rate limit} nginx 6 transaksi/menit. Resolusi DID dan verifikasi login memakai \code{eth\_call} ke \code{getDocument}; jejak audit dibaca dengan \code{eth\_getLogs} sejak blok deploy, diurutkan per blok dan \emph{log index}, lalu disajikan lewat \code{GET /api/audit/:did}. PostgreSQL menyimpan \emph{challenge}, sesi, kunci guardian tersegel, envelope (ciphertext), tiket share beserta persetujuannya, \emph{relay lock}, dan kuota; server tidak dapat membuka share. Semua error API berbentuk \code{\{error, code\}}, dan penolakan kontrak muncul sebagai 400 \code{contract\_rejected}.
+Penandatangan yang baru diterima setelah kontrak memperbarui dokumen dari versi 1 ke versi 2. Kunci lama ditolak dengan HTTP 401, dan penggunaan sesi lama menghasilkan \code{session\_revoked}. Kedua aplikasi memakai mekanisme resolusi yang sama untuk login dan pemeriksaan sesi. Dengan demikian, perubahan kunci berlaku saat permintaan berikutnya diproses, tanpa mendaftarkan ulang DID di tiap aplikasi. Jejak audit pada skenario utama berisi registrasi, pembukaan permintaan, eksekusi, dan rotasi.
 
-\subsection{Antarmuka}
-Antarmuka berbentuk aplikasi pemilik akun berbahasa Indonesia dengan \emph{sidebar} (Identitas, Aplikasi, Pemulihan, Riwayat) dan sisi guardian yang terpisah. Metafora visualnya formulir rangkap: setiap guardian memegang satu lembar salinan berwarna (putih, merah, kuning, hijau, biru) yang sama di semua layar, dan saat pemulihan lembar kembali satu per satu sesuai persetujuan guardian sampai mencapai ambang $k$ (Gambar~\ref{fig:ui}). Tangkapan layar dihasilkan otomatis oleh uji browser Playwright sehingga mencerminkan build terbaru.
-
-\begin{figure*}[!t]
-\centering
-\includegraphics[width=0.495\textwidth]{ss-identity.png}\hfill
-\includegraphics[width=0.495\textwidth]{ss-recovery-pending.png}
-\caption{Antarmuka aplikasi pemilik: identitas aktif dengan lima lembar share tersegel per guardian dan dokumen DID dari registri (kiri); pemulihan berjalan dengan kode verifikasi tiket untuk guardian, \emph{timelock}, dan kunci baru di perangkat (kanan).}
-\label{fig:ui}
-\end{figure*}
-
-%=====================================================================
-\section{Evaluasi}
-\subsection{Lingkungan dan Metode Uji}
-Pengukuran dilakukan pada 2~Desember 2026 di satu Mac Apple silicon (Docker melalui OrbStack, Node 26, Python 3.12) dengan Besu 25.9.0 QBFT empat validator, PostgreSQL 16, \code{recoveryDelay} 20\,detik, dan \code{recoveryWindow} 600\,detik. Instrumen evaluasi tercantum pada Tabel~\ref{tab:instr}. Uji unit kontrak memakai EVM \emph{in-process} Hardhat, sedangkan skrip \emph{end-to-end} menjadi gerbang untuk jaringan Besu sungguhan dan menunggu \emph{timelock} dengan jam dinding tanpa jalan pintas \code{evm\_increaseTime}.
+\subsection{Latensi dan Penggunaan Gas (E2)}
+Pengukuran terdokumentasi dilakukan pada 2 Desember 2026 di satu mesin Apple silicon, dengan Node.js 26, Python 3.12, Besu 25.9.0, dan PostgreSQL 16 dalam Docker~\cite{evaluation}. Mikrobenchmark melaporkan rerata dengan 500 iterasi untuk \emph{split}, \emph{combine}, dan verifikasi bukti per bagian, 300 iterasi untuk akar Merkle, serta 2.000 iterasi untuk pengodean dan dekode. Waktu rekonstruksi rata-rata naik dari 0,047 ms (2-dari-3) menjadi 0,287 ms (3-dari-5) dan 0,548 ms (4-dari-7). Untuk 3-dari-5, pembagian memerlukan 0,017 ms, pembentukan akar 0,116 ms, dan verifikasi bukti per bagian 0,044 ms. Mikrobenchmark memakai Node.js dan memberi perkiraan biaya operasi kriptografi pada perangkat pengujian.
 
 \begin{table}[!t]
-\caption{Instrumen evaluasi}
-\label{tab:instr}
+\caption{Latensi operasi pada lingkungan lokal}
+\label{tab:latency}
 \centering\footnotesize
-\begin{tabularx}{\columnwidth}{@{}l L@{}}
+\begin{tabularx}{\columnwidth}{@{}Lrr@{}}
 \toprule
-\textbf{Instrumen} & \textbf{Yang dibuktikan}\\
+Operasi & Median (ms) & Sampel \\
 \midrule
-vitest, 13 tes & Matematika Shamir, commitment, helper DID, $k-1$ share, share dimanipulasi\\
-Hardhat, 18 tes & Otoritas tanda tangan, \emph{timelock}, \emph{replay}, pembatalan, regresi audit\\
-pytest, 52 tes & Kontrak HTTP, aturan \emph{challenge}, alur pemulihan, kotak share, tiket guardian, kuota\\
-Benchmark kripto & Biaya split, combine, commitment (500 iterasi)\\
-\emph{End-to-end}, 10 langkah & Seluruh alur terhadap QBFT dan API sungguhan\\
-\code{measure.py} & Latensi login dan langkah pemulihan; gas dari \emph{receipt}\\
-Playwright & Alur di browser, termasuk permintaan penyerang\\
+Tantangan, tanda tangan, dan verifikasi login & 48,0 & 30 \\
+Pembukaan permintaan hingga konfirmasi & 1959 & 3 \\
+Pembukaan tiket & 26,7 & 3 \\
+Satu persetujuan guardian & 23,8 & 9 \\
+Pelepasan tiga bagian & 26,2 & 3 \\
+Buka, verifikasi, dan rekonstruksi di klien & 1,1 & 3 \\
+Eksekusi hingga konfirmasi & 2062 & 3 \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\subsection{E1: Keberhasilan Pemulihan}
-Skrip \emph{end-to-end} menjalankan sisi perangkat secara nyata terhadap \code{chainId} 1337 dengan konfigurasi 3-dari-5; hasilnya pada Tabel~\ref{tab:e1}. Seluruh pemeriksaan lulus. Kasus $k-1$ share, manipulasi share, dan penyegelan juga dicakup uji unit deterministik, dan uji browser menjalankan alur yang sama ditambah permintaan penyerang yang dibatalkan pemilik dengan \emph{recovery key}. Jawaban E1: pemulihan berhasil dengan 3 share dan gagal dengan 2 share, sesuai sifat SSS.
+Tabel~\ref{tab:latency} memisahkan tahap aplikasi dari transaksi. Login memiliki persentil ke-95 sebesar 64,4 ms. Jalur ini terdiri atas dua permintaan HTTP, satu tanda tangan, dan pembacaan registri tanpa transaksi. Sampel tersebut memakai klien skrip. Waktu persetujuan di antarmuka MetaMask berada di luar pengukuran. Pada pemulihan, dua transaksi memerlukan sekitar satu periode blok masing-masing. Durasi menyeluruh juga bergantung pada \emph{timelock} 20 detik dan waktu yang dibutuhkan pemilik untuk mencapai ambang persetujuan. Waktu manusia belum diukur dan median tiap tahap tidak dijumlahkan menjadi durasi pemulihan total.
 
-\begin{table}[!t]
-\caption{Hasil E1 (konfigurasi 3-dari-5)}
-\label{tab:e1}
-\centering\footnotesize
-\begin{tabularx}{\columnwidth}{@{}L P{0.33\columnwidth}@{}}
-\toprule
-\textbf{Pemeriksaan} & \textbf{Hasil}\\
-\midrule
-Registrasi bertanda tangan \emph{auth key} & Lulus, \code{version} 1\\
-5 envelope tersegel tersimpan, 0 share di perangkat & Lulus\\
-Login aplikasi A dan B dengan DID yang sama & Lulus ($\pm$48\,ms)\\
-Tanda tangan aplikasi A dipakai di B & Ditolak, 401\\
-Login tanpa \emph{auth key} & Ditolak, 401\\
-Tiket orang asing tanpa persetujuan & 403 \code{awaiting\_approval}\\
-3 guardian menyetujui tiket pemilik & 3 share terbungkus ulang\\
-Cek Merkle per share & 3/3 lulus\\
-3 dari 5 share merekonstruksi rahasia & Lulus (= \code{recoveryKey})\\
-2 dari 5 share & Rahasia berbeda (ambang berlaku)\\
-Share dimanipulasi / palsu dengan bukti asli & Ditolak (uji unit)\\
-Rotasi setelah \emph{timelock} & Lulus, \code{version} 2\\
-\emph{Auth key} lama / baru setelah rotasi & 401 / 200\\
-Sesi yang dibuka kunci lama & 401 \code{session\_revoked}\\
-Set share baru dideposit & 5 envelope, root baru\\
-Jejak audit & 4 event\\
-\bottomrule
-\end{tabularx}
-\end{table}
+Biaya yang tercatat dari resi adalah 123.745 gas untuk registrasi, 142.834 untuk pembukaan pemulihan, 69.371 untuk eksekusi, 39.616 untuk pembatalan, serta 44.154 untuk rotasi sukarela. Satu akar Merkle memungkinkan ukuran komitmen yang tersimpan pada dokumen tetap sama untuk jumlah bagian yang berbeda. Besaran gas tersebut bergantung pada kontrak, konfigurasi, dan skenario pengujian ini.
 
-\subsection{E2: Waktu}
-Semua angka berasal dari satu mesin lokal. Tabel~\ref{tab:bench} menunjukkan bahwa seluruh operasi kripto klien berada di rentang submilidetik; rekonstruksi adalah satu-satunya langkah yang tumbuh superlinear ($O(k^2)$ invers field), tetapi tetap jauh di bawah batas wajar perangkat (NFR-10). Penyegelan menambah satu pertukaran X25519, HKDF-SHA256, dan ChaCha20-Poly1305 per share, juga di rentang submilidetik.
+\subsection{Pengujian dan Analisis Keamanan (E3)}
+Unit test kriptografi memeriksa ambang dan bukti Merkle. Pengujian Hardhat memeriksa otorisasi tanda tangan, status permintaan, penundaan, serta penolakan eksekusi ulang. Pengujian API memeriksa masa berlaku tantangan, pemisahan aplikasi, kuota relayer, persetujuan \emph{guardian}, dan pencabutan sesi. Pada verifikasi ulang, 13 uji kriptografi dan 18 uji kontrak lulus.
 
-\begin{table}[!t]
-\caption{Waktu operasi kripto di klien (ms per operasi, 500 iterasi)}
-\label{tab:bench}
-\centering\footnotesize
-\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrr@{}}
-\toprule
-\textbf{Operasi} & \textbf{2-dari-3} & \textbf{3-dari-5} & \textbf{4-dari-7}\\
-\midrule
-Split & 0,012 & 0,017 & 0,017\\
-Combine (rekonstruksi) & 0,047 & 0,287 & 0,548\\
-Commitment root & 0,076 & 0,116 & 0,160\\
-Verifikasi bukti per share & 0,032 & 0,044 & 0,045\\
-Encode + decode share & 0,003 & 0,003 & 0,003\\
-\bottomrule
-\end{tabular*}
-\end{table}
+Pengujian Playwright pada 18 Desember 2026 menghubungkan frontend ke FastAPI, PostgreSQL, dan Besu dengan penyedia EIP-1193 simulasi yang menghasilkan tanda tangan Ethereum. Pengujian melewati registrasi, penolakan jaringan serta akun yang keliru, penolakan tanda tangan oleh pengguna, login ke kedua aplikasi, rotasi sukarela, dan pemulihan ke akun wallet baru. Setelah pemulihan, sesi lama ditolak dan akun baru berhasil masuk ke kedua aplikasi. Pengujian ini memverifikasi alur integrasi RPC dan backend. Interaksi dengan ekstensi MetaMask dan waktu persetujuan pengguna belum diukur.
 
-Untuk autentikasi (30 kali login), jalur \emph{challenge}, tanda tangan EIP-712, dan verifikasi memiliki median 48,0\,ms dan p95 64,4\,ms, terdiri atas dua \emph{round trip} HTTP, satu tanda tangan ECDSA, dan satu \code{eth\_call}. Angka ini sekitar dua orde besaran di bawah target NFR-08 (3\,detik) karena autentikasi tidak pernah menunggu transaksi. Tabel~\ref{tab:rec} merinci langkah pemulihan dari sudut pandang perangkat.
+Pemeriksaan berdasarkan OWASP Smart Contract Top 10~\cite{owasp} berfokus pada kontrol akses, validasi masukan, logika transisi status, dan penolakan duplikasi. Otorisasi memakai tanda tangan yang dibatasi DID, permintaan, jaringan, serta kontrak. Parameter kunci dan ambang diperiksa. Kontrak tidak memanggil kontrak pihak ketiga untuk memperbarui status DID, sehingga alur itu tidak membuka jalur \emph{reentrancy} melalui panggilan eksternal. Risiko manipulasi data eksternal berupa suplai nilai oracle tidak muncul pada desain ini. Integritas data bagian off-chain diperiksa terhadap komitmen on-chain, sedangkan ketersediaan API dan kepercayaan pada infrastruktur RPC tetap menjadi bagian dari model ancaman.
 
-\begin{table}[!t]
-\caption{Waktu langkah pemulihan (3-dari-5)}
-\label{tab:rec}
-\centering\footnotesize
-\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrr@{}}
-\toprule
-\textbf{Langkah} & \textbf{Median} & \textbf{$n$}\\
-\midrule
-\code{initiateRecovery} di-\emph{relay} dan terkonfirmasi & 1959\,ms & 3\\
-Membuka tiket share & 26,7\,ms & 3\\
-Satu persetujuan guardian & 23,8\,ms & 9\\
-Rilis $k$ share & 26,2\,ms & 3\\
-Buka + verifikasi + rekonstruksi & 1,1\,ms & 3\\
-\code{executeRecovery} di-\emph{relay} dan terkonfirmasi & 2062\,ms & 3\\
-\bottomrule
-\end{tabular*}
-\end{table}
+\section{Diskusi}
+\subsection{Ketersediaan dan Keamanan}
+Ambang 3-dari-5 menoleransi dua \emph{guardian} yang absen. Ambang lebih tinggi meningkatkan jumlah pihak yang harus disusupi sekaligus menurunkan toleransi terhadap ketidaktersediaan. Keamanan SSS berlaku untuk ambang bagian, sedangkan keamanan sistem lengkap juga bergantung pada pemegang kunci, kerahasiaan token \emph{guardian}, dan verifikasi kode tiket. Pihak yang memperoleh bagian valid sebanyak ambang dapat merekonstruksi kunci pemulihan. Simulasi menempatkan layanan \emph{guardian} bersama API. Kompromi terhadap proses API saat persetujuan berlangsung dapat membuka material yang sedang diproses, walaupun dump basis data berisi amplop yang tersegel.
 
-Transaksi yang di-\emph{relay} terkonfirmasi dalam sekitar satu blok QBFT (2\,detik); selebihnya hanya puluhan milidetik. Satu-satunya waktu tunggu wajib adalah \emph{timelock} (20\,detik pada demo) ditambah waktu pemilik menghubungi $k$ guardian. Jawaban E2: komputasi kriptografis bukan hambatan; waktu pemulihan didominasi parameter keamanan dan faktor manusia.
+Siapa pun dapat membuka permintaan pemulihan agar mekanisme tetap bisa dimulai setelah kehilangan kunci. Akibatnya, permintaan pihak lain dapat menahan slot hingga kedaluwarsa atau dibatalkan. Pembatasan kuota, masa berlaku, penguncian relayer, dan pembatalan mengurangi gangguan ini. Penundaan eksekusi memberi pemilik kesempatan merespons sekaligus menambah waktu tunggu bagi pemulihan yang sah. Relayer juga dapat menahan pengiriman, sehingga desentralisasi registri belum menghilangkan ketergantungan pada satu jalur transaksi.
 
-\subsection{Biaya Gas}
-Tabel~\ref{tab:gas} memuat gas dari \emph{receipt}. \code{initiateRecovery} paling mahal karena menulis struktur \code{RecoveryRequest} baru, sedangkan \code{executeRecovery} lebih murah karena sebagian besar menimpa slot yang sudah terisi. Karena harga gas nol di jaringan privat, angka ini mengukur beban komputasi dan penyimpanan, bukan biaya uang.
+\subsection{Batas Validitas}
+Sampel pengukuran berasal dari satu lingkungan lokal dengan konfigurasi QBFT khusus demo. Dua aplikasi berjalan pada satu frontend dan backend, sehingga hasil menunjukkan integrasi logis melalui registri bersama. Pengujian belum mencakup adopsi oleh penyedia layanan independen maupun perilaku pengguna dan \emph{guardian} di lapangan. Pada klien, simulasi kehilangan menghapus akses ke kunci autentikasi sambil mempertahankan catatan DID. Demo menggunakan HTTP lokal dan menyimpan sebagian status tiket di browser untuk melanjutkan permintaan setelah halaman dimuat ulang. Evaluasi keamanan terbatas pada skenario pengujian dan tinjauan implementasi internal.
 
-\begin{table}[!t]
-\caption{Gas per operasi kontrak}
-\label{tab:gas}
-\centering\footnotesize
-\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrl@{}}
-\toprule
-\textbf{Operasi} & \textbf{Gas} & \textbf{Event}\\
-\midrule
-\code{register} & 123.745 & 1\\
-\code{initiateRecovery} & 142.834 & 1\\
-\code{executeRecovery} & 69.371 & 2\\
-\code{cancelRecovery} & 39.616 & 1\\
-\code{rotateAuthKey} & 44.154 & 1\\
-\bottomrule
-\end{tabular*}
-\end{table}
+\section{Kesimpulan dan Pekerjaan Lanjutan}
+Prototipe mempertahankan DID saat kunci autentikasi diganti, menyediakan pemulihan pada konfigurasi 3-dari-5 ketika dua \emph{guardian} absen, dan mencatat perubahan dalam registri bersama. Kedua aplikasi membaca status identitas yang sama; sesi yang terkait dengan kunci lama ditolak saat diperiksa setelah rotasi. Pengukuran menunjukkan biaya komputasi bagian yang kecil pada mesin uji, dengan waktu pemulihan dipengaruhi konfirmasi blok, penundaan keamanan, dan persetujuan manusia.
 
-\subsection{E3: Keamanan}
-Tabel~\ref{tab:e3} merangkum 28 sifat keamanan yang diuji otomatis beserta buktinya; semuanya lulus. Jawaban E3: sifat keamanan yang diklaim ditegakkan; batasnya adalah sifat yang tidak diuji, terutama lapisan sosial guardian dan audit pihak ketiga.
+Pekerjaan lanjutan mencakup pengujian dengan \emph{guardian} terpisah dan aplikasi independen, dukungan resolusi DID yang sesuai standar, penggunaan TLS untuk akses di luar localhost, serta audit pihak ketiga atas kontrak dan pengelolaan kunci. Pengukuran perangkat nyata dapat menilai pengaruh latensi jaringan dan interaksi dompet terhadap durasi pemulihan total.
 
-\begin{table*}[!t]
-\caption{Hasil E3: sifat keamanan yang diuji otomatis}
-\label{tab:e3}
-\centering\footnotesize
-\begin{tabularx}{\textwidth}{@{}L P{0.17\textwidth} L P{0.17\textwidth}@{}}
-\toprule
-\textbf{Sifat} & \textbf{Bukti} & \textbf{Sifat} & \textbf{Bukti}\\
-\midrule
-Registrasi tidak dapat dipalsukan & \code{InvalidSignature} & Setiap guardian butuh tokennya sendiri & 401 \code{guardian\_auth}\\
-Rotasi tidak dapat dipalsukan & \code{InvalidSignature} / \code{NoPendingRecovery} & Kunci guardian butuh token guardian & AEAD menolak\\
-Rotasi tidak dapat diulang & Panggilan kedua \emph{revert} & Rilis tidak butuh kunci guardian & Share tetap terekonstruksi\\
-Permintaan tidak dapat diduplikasi & \code{RecoveryPending} & Pemilik membersihkan permintaan sampah tanpa perangkat & pytest + uji UI\\
-Pembatalan butuh kunci yang sah & \code{InvalidSignature} & Deposit butuh \emph{auth key} & 400 / 401 \code{bad\_signature}\\
-\emph{Timelock} ditegakkan & \code{TimelockActive} & Permintaan sampah tidak memblokir selamanya & Regresi audit kontrak\\
-\emph{Challenge} sekali pakai & Kedua $\rightarrow$ 404 & Sesi mati saat kunci dirotasi & 401 \code{session\_revoked}\\
-\emph{Challenge} kedaluwarsa & 410 \code{challenge\_expired} & Share palsu dengan bukti asli ditolak & Regresi audit kripto\\
-\emph{Challenge} terikat aplikasi & 401 & Share terikat ke satu perangkat & Dekripsi gagal\\
-Ambang ditegakkan & 400 \code{below\_threshold} & Kotak tersegel tidak deterministik & Ciphertext berbeda\\
-Manipulasi share terdeteksi & Root berubah, bukti gagal & Jumlah envelope ditegakkan & 400 \code{envelope\_count}\\
-Server tidak dapat membaca share dari dump & Baris \code{SD1}; kunci guardian tersegel & Satu envelope per guardian & 400 \code{duplicate\_guardian}\\
-Tidak ada yang menarik share tanpa persetujuan & 403 \code{awaiting\_approval} & Deposit harus cocok dengan root & 400 \code{root\_mismatch}\\
-Chain tidak membocorkan rahasia & Hanya alamat dan root & \emph{Relay} bersamaan diserialkan & 409 \code{busy}\\
-\bottomrule
-\end{tabularx}
-\end{table*}
-
-\subsection{Status Kebutuhan}
-Seluruh 20 FR berstatus \emph{done}, yaitu diimplementasikan dan dicakup uji atau skrip \emph{end-to-end}. Sebanyak 16 dari 20 NFR berstatus \emph{done}, termasuk NFR-08 (median login 48\,ms), NFR-09 (satu \code{eth\_call}, di bawah 100\,ms secara lokal), NFR-11 ($\pm$87 byte per dokumen), dan NFR-18 (hanya Merkle root). Empat NFR berstatus \emph{partial} karena mekanismenya masih setingkat prototipe (Tabel~\ref{tab:partial}).
-
-\begin{table}[!t]
-\caption{NFR berstatus partial}
-\label{tab:partial}
-\centering\footnotesize
-\begin{tabularx}{\columnwidth}{@{}l L@{}}
-\toprule
-\textbf{ID} & \textbf{Alasan}\\
-\midrule
-NFR-05 & nginx dapat menerminasi TLS, tetapi demo berjalan HTTP di \emph{localhost}\\
-NFR-06 & Mitigasi OWASP diterapkan dan diuji tim, tetapi kontrak belum diaudit pihak ketiga\\
-NFR-15 & \code{relay\_locks} dan penjaga kontrak mencegah duplikasi, tetapi belum ada antrean \emph{retry} otomatis\\
-NFR-20 & Demo menyimpan ciphertext dan kunci transport tiket di \code{localStorage} agar \emph{reload} tidak menghilangkan permintaan\\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-\subsection{Ancaman terhadap Validitas}
-\emph{Jaringan uji privat:} QBFT empat validator di satu mesin memberi finalitas deterministik dan blok 2\,detik, sehingga hasilnya tidak mewakili pasar gas atau reorg jaringan publik. \emph{Guardian disimulasikan:} guardian berjalan sebagai layanan di samping API, dan lapisan sosial (siapa guardian dan bagaimana pemilik menghubungi mereka) hanya disimulasikan; ini celah validitas eksternal terbesar. \emph{Satu mesin:} benchmark tidak mencakup ponsel kelas bawah, variasi kripto antarbrowser, atau \emph{jitter} jaringan. \emph{Tanpa audit independen:} klaim keamanan terbatas pada sifat yang diuji. \emph{Ukuran sampel:} angka waktu berasal dari sedikit pengulangan ($n = 3$ sampai 30), sehingga sebaiknya dibaca sebagai orde besaran.
-
-%=====================================================================
-\section{Kesimpulan dan Saran}
-\subsection{Kesimpulan}
-Prototipe berhasil mengimplementasikan pemulihan akun terdesentralisasi untuk autentikasi lintas platform: satu DID dipakai di dua aplikasi, dan setelah perangkat hilang akun dipulihkan dengan 3 dari 5 share \emph{recovery secret} tanpa pihak tunggal yang memegang rahasia. Pemisahan kunci autentikasi dan \emph{recovery secret}, ditambah rancangan dua fase dengan \emph{timelock} dan masa kedaluwarsa, memungkinkan pemilik yang kehilangan semua kunci tetap pulih tanpa membuka jalan pengambilalihan. Rekomendasi \emph{randomized sharing} terpenuhi melalui pemetaan acak, share tersegel per guardian, persetujuan $k$ guardian atas tiket terikat perangkat, dan rilis acak. Operasi SSS di perangkat berada di bawah 1\,ms, login median 48\,ms, dan setiap transaksi pemulihan sekitar 2\,detik, sehingga waktu pemulihan total didominasi \emph{timelock} dan waktu menghubungi guardian. Sebanyak 28 sifat keamanan lulus uji otomatis, 20 dari 20 FR terpenuhi, serta 16 dari 20 NFR terpenuhi penuh dan 4 parsial.
-
-\subsection{Saran}
-Pengembangan selanjutnya mencakup: menjalankan setiap guardian sebagai layanan terpisah dengan penyimpanan kunci dan kanal sendiri; mengaktifkan TLS (NFR-05) dan antrean \emph{retry} relayer (NFR-15), serta mempertimbangkan beberapa relayer untuk mengurangi risiko sensor; menyimpan state pemulihan tertunda di penyimpanan aman perangkat (NFR-20); audit kontrak oleh pihak ketiga (NFR-06); mengganti \code{did:sss} dengan resolusi standar dan serialisasi dokumen W3C~\cite{w3cdid} serta menambahkan protokol \emph{share refresh}; dan menguji pada perangkat bergerak serta jaringan publik/testnet untuk memperkuat validitas eksternal.
-
-%=====================================================================
-\section*{Kontribusi Tim}
-Rincian kontribusi setiap anggota dicatat pada sheet kontribusi kelompok (\url{https://docs.google.com/spreadsheets/d/19TVo_yTFqR4Z5wWlrrJ_QzyAsbn9XVwTsj3iLXieQMw/edit?gid=0#gid=0}).
-
-\smallskip
-\noindent{\footnotesize
-\begin{tabularx}{\columnwidth}{@{}l l L@{}}
-\toprule
-\textbf{Nama} & \textbf{NIM} & \textbf{Kontribusi}\\
-\midrule
-Ahmad Ibrahim & 13523089 & Backend FastAPI + PostgreSQL (challenge, resolusi DID, relayer, sesi), antarmuka web pemilik \& guardian, pengamanan (rate limit, token guardian, pelepasan share), kerangka monorepo\\
-Ivan Wirawan & 13523046 & Uji end-to-end \& browser, deployment \& CI, dokumen arsitektur \& evaluasi, pengukuran waktu \& gas\\
-Aloisius Adrian Stevan Gunawan & 13523054 & Smart contract DIDRegistry, jaringan Besu QBFT \& Docker, pustaka kripto SSS/Merkle \& benchmark, dokumentasi stack\\
-\bottomrule
-\end{tabularx}}
-
-\bibliographystyle{IEEEtran-id}
+\IEEEtriggeratref{6}
+\bibliographystyle{IEEEtran}
 \bibliography{references}
-
 \end{document}

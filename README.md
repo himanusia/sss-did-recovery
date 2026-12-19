@@ -294,7 +294,7 @@ services/api              Python FastAPI backend, PostgreSQL migrations, pytest 
 services/api/demo_client  device-side reference client used by tests and the e2e demo
 apps/web                  React console (identity, auth, recovery, audit) + nginx image
 scripts/stack.sh          the only entry point: boot, dev, deploy, demo, test, reset
-docs/                     architecture, decisions, evaluation
+docs/                     architecture, decisions, evaluation, report, screenshots
 ```
 
 ## License

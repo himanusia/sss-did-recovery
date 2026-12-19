@@ -10,7 +10,7 @@ const {
 
 const OUT = process.argv[2] || path.join(__dirname, 'out', 'Laporan.docx');
 const PAGES = process.argv[3] && fs.existsSync(process.argv[3]) ? JSON.parse(fs.readFileSync(process.argv[3], 'utf8')) : {};
-const REPO = process.env.REPO || '/Users/mac/Code/sss-did-recovery';
+const REPO = process.env.REPO || path.resolve(__dirname, '..', '..', '..');
 const SHOTS = path.join(REPO, 'docs', 'screenshots');
 const DIAG = process.env.DIAG || path.join(__dirname, 'out', 'diagrams');
 
