@@ -101,13 +101,13 @@ export function AuditScreen({ store, health }: { store: Store; health: { chainId
                           .slice(0, 3)
                           .map((row) => (
                             <span key={row.label}>
-                              {row.label} <code>{short(row.value, 8, 4)}</code>
+                              {row.label} <code>{/^0x[0-9a-fA-F]{12,}$/.test(row.value) ? short(row.value, 8, 4) : row.value}</code>
                             </span>
                           ))}
                       </div>
                     </td>
-                    <td className="nowrap">{same ? <span className="muted">transaksi sama</span> : fullTime(event.timestamp)}</td>
-                    <td>{same ? null : <Hash value={event.txHash} head={8} tail={6} />}</td>
+                    <td className="nowrap">{same ? <span className="muted">—</span> : fullTime(event.timestamp)}</td>
+                    <td>{same ? <span className="muted">transaksi sama</span> : <Hash value={event.txHash} head={8} tail={6} />}</td>
                     <td className="num">
                       <code>{event.blockNumber}</code>
                     </td>
